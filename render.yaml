@@ -1,0 +1,33 @@
+# Render Blueprint: VELORA web as a static site.
+services:
+  - type: web
+    name: velora
+    runtime: static
+    # Fails early if the settings are missing, or if a secret key was pasted by mistake.
+    buildCommand: |
+      test -n "$EXPO_PUBLIC_SUPABASE_URL" && test -n "$EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY" || { echo "Set the two EXPO_PUBLIC_SUPABASE_* variables"; exit 1; }
+      case "$EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY" in sb_secret_*) echo "That is a SECRET key. Use the publishable key."; exit 1;; esac
+      npm ci && npx expo export -p web
+    staticPublishPath: ./dist
+    envVars:
+      - key: EXPO_PUBLIC_SUPABASE_URL
+        sync: false
+      - key: EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY
+        sync: false
+    routes:
+      - type: rewrite
+        source: /*
+        destination: /index.html
+    headers:
+      - path: /*
+        name: X-Frame-Options
+        value: DENY
+      - path: /*
+        name: X-Content-Type-Options
+        value: nosniff
+      - path: /*
+        name: Referrer-Policy
+        value: strict-origin-when-cross-origin
+      - path: /_expo/static/*
+        name: Cache-Control
+        value: public, max-age=31536000, immutable

@@ -1,0 +1,46 @@
+# VELORA
+
+Conversations, without compromise. Android-first React Native (Expo SDK 58, Expo Router, TypeScript) messaging app; web is the current target.
+
+**Status: web app on Supabase.** Accounts, chats, media and statuses are stored on your Supabase project and synced live. Messages are not end-to-end encrypted. Calls are not available yet.
+
+## Supabase setup
+
+1. Create a project at https://supabase.com/dashboard.
+2. In **SQL Editor**, paste all of `supabase/schema.sql` and run it once.
+3. "Confirm email" (Authentication -> Sign In / Providers -> Email) is on by default: new users must click a link first, and the built-in mailer only sends a few per hour. Turn it off for testing, or set up your own SMTP before inviting people.
+4. Copy `.env.example` to `.env.local` and fill in the Project URL and **publishable** key. Never use the secret / service_role key.
+
+To try messaging, create two accounts (one in a private window), then in **New conversation** add the other person by username.
+
+## Deploy to Render
+
+`render.yaml` describes a static site.
+
+1. Push this folder to a GitHub repository.
+2. In Render choose **New -> Blueprint** and select the repository.
+3. When asked, enter `EXPO_PUBLIC_SUPABASE_URL` and `EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY`. Both end up in the public JavaScript, which is expected for the publishable key only.
+4. After the first deploy, set the Render address as **Site URL** in Supabase (Authentication -> URL Configuration), so confirmation emails link back to the site.
+
+Changing a variable needs a new deploy, because values are built into the site.
+
+## Run
+
+```
+npm install
+npx expo start --web
+npm run typecheck
+```
+
+## Layout
+
+- `src/app` – Expo Router screens (tabs: Chats, Groups, Profile; chat, group, contact, status, call, settings, auth)
+- `src/components` – reusable UI (AppHeader, BottomNavigation, Avatar, ConversationTile, MessageBubble, MessageComposer, …)
+- `src/theme` – palette, tokens, light/dark/system ThemeProvider
+- `src/services` – `interfaces.ts` (contracts), `supabase/` (backend) and `calls.ts` (placeholder), composed in `index.ts`; database schema in `supabase/schema.sql`
+- `src/hooks/AppData.tsx` – app-wide data provider fed by the services
+- `src/types` – shared domain types
+
+## Still to build
+
+End-to-end encryption (an established Signal Protocol library, never custom crypto) and WebRTC calls. Screens do not import backends directly. Never store passwords or private keys in `src/services/storage.ts`.
