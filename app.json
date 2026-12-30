@@ -25,7 +25,10 @@
         "android.permission.RECORD_AUDIO",
         "android.permission.MODIFY_AUDIO_SETTINGS",
         "android.permission.FOREGROUND_SERVICE",
-        "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK"
+        "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK",
+        "android.permission.CAMERA",
+        "android.permission.VIBRATE",
+        "android.permission.ACCESS_NETWORK_STATE"
       ]
     },
     "web": {
@@ -70,12 +73,30 @@
             ],
             "enableMinifyInReleaseBuilds": true,
             "enableShrinkResourcesInReleaseBuilds": true,
-            "useLegacyPackaging": true
+            "useLegacyPackaging": true,
+            "extraProguardRules": "-keep class org.webrtc.** { *; }"
           }
         }
       ],
       "expo-status-bar",
-      "expo-asset"
+      "expo-asset",
+      [
+        "@config-plugins/react-native-webrtc",
+        {
+          "cameraPermission": "VELORA uses the camera for video calls and photos.",
+          "microphonePermission": "VELORA uses the microphone for calls and voice messages."
+        }
+      ],
+      [
+        "expo-media-library",
+        {
+          "photosPermission": "VELORA saves photos from your chats to your gallery.",
+          "savePhotosPermission": "VELORA saves photos from your chats to your gallery.",
+          "granularPermissions": [
+            "photo"
+          ]
+        }
+      ]
     ],
     "extra": {
       "router": {

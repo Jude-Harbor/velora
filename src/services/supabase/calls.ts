@@ -1,3 +1,4 @@
+import { createPeer, getUserMedia, webrtcAvailable } from '@/lib/webrtc';
 import { userId } from './core';
 import { onSignal, sendSignal, Signal } from './signals';
 import type { CallService, CallState } from '../interfaces';
@@ -6,13 +7,25 @@ import { uuid } from './core';
 
 const RING_MS = 40_000;
 const turn = process.env.EXPO_PUBLIC_TURN_URL;
-const ICE: RTCIceServer[] = [
-  { urls: 'stun:stun.l.google.com:19302' },
-  // A relay is needed on some mobile and office networks; see the README.
-  ...(turn ? [{ urls: turn, username: process.env.EXPO_PUBLIC_TURN_USERNAME, credential: process.env.EXPO_PUBLIC_TURN_CREDENTIAL }] : []),
-];
+const turnApi = process.env.EXPO_PUBLIC_TURN_API_URL;
+const STUN: RTCIceServer = { urls: 'stun:stun.l.google.com:19302' };
 
-const supported = () => typeof RTCPeerConnection !== 'undefined' && typeof navigator !== 'undefined' && !!navigator.mediaDevices;
+/**
+ * A relay (TURN) is what lets calls connect over mobile data; see the README. Either fixed credentials, or a
+ * provider address that returns a list of servers.
+ */
+async function iceServers(): Promise<RTCIceServer[]> {
+  if (turnApi) {
+    try {
+      const res = await fetch(turnApi, { signal: AbortSignal.timeout?.(5000) });
+      if (res.ok) return [STUN, ...((await res.json()) as RTCIceServer[])];
+    } catch {
+      /* fall through to what we have */
+    }
+  }
+  if (!turn) return [STUN];
+  return [STUN, { urls: turn.split(',').map((u: string) => u.trim()), username: process.env.EXPO_PUBLIC_TURN_USERNAME, credential: process.env.EXPO_PUBLIC_TURN_CREDENTIAL }];
+}
 
 const IDLE: CallState = { phase: 'idle', video: false, muted: false, cameraOff: false };
 let state: CallState = IDLE;
@@ -50,20 +63,20 @@ const send = (kind: Signal['kind'], payload: Record<string, unknown> = {}) =>
 
 async function media(video: boolean): Promise<MediaStream> {
   try {
-    return await navigator.mediaDevices.getUserMedia({ audio: true, video: video ? { facingMode: 'user' } : false });
+    return await getUserMedia({ audio: true, video: video ? { facingMode: 'user' } : false });
   } catch {
     throw new Error(video ? 'Allow camera and microphone access to make video calls.' : 'Allow microphone access to make calls.');
   }
 }
 
-function connect(local: MediaStream) {
-  const peer = new RTCPeerConnection({ iceServers: ICE });
+function connect(local: MediaStream, servers: RTCIceServer[]) {
+  const peer = createPeer({ iceServers: servers });
   local.getTracks().forEach((t) => peer.addTrack(t, local));
-  peer.onicecandidate = (e) => {
+  peer.addEventListener('icecandidate', (e) => {
     if (e.candidate) send('ice', { candidate: e.candidate.toJSON() });
-  };
-  peer.ontrack = (e) => set({ remote: e.streams[0] });
-  peer.onconnectionstatechange = () => {
+  });
+  peer.addEventListener('track', (e) => set({ remote: e.streams[0] }));
+  peer.addEventListener('connectionstatechange', () => {
     if (peer !== pc) return;
     if (peer.connectionState === 'connected') {
       clearTimeout(ringTimer);
@@ -72,7 +85,7 @@ function connect(local: MediaStream) {
       send('hangup');
       finish('Couldn’t connect. One of the networks may block direct calls.');
     }
-  };
+  });
   pc = peer;
   return peer;
 }
@@ -85,7 +98,7 @@ onSignal(async (s) => {
   const id = s.payload.callId as string | undefined;
   if (!id) return;
   if (s.kind === 'offer') {
-    if (!supported()) return;
+    if (!webrtcAvailable()) return;
     if (state.phase !== 'idle' && state.phase !== 'ended') {
       if (id !== callId) sendSignal(s.sender_id, 'busy', { callId: id }).catch(() => {});
       return;
@@ -127,11 +140,11 @@ export const supabaseCalls: CallService = {
     callId = id;
     set({ phase: 'calling', conversationId, peerId, video, startedAt: undefined, message: undefined });
     try {
-      if (!supported()) throw new Error('Calls work on the website for now.');
-      const local = await media(video);
+      if (!webrtcAvailable()) throw new Error('This device can’t make calls.');
+      const [local, servers] = await Promise.all([media(video), iceServers()]);
       if (callId !== id) return local.getTracks().forEach((t) => t.stop()); // hung up while asking
       set({ local });
-      const peer = connect(local);
+      const peer = connect(local, servers);
       await peer.setLocalDescription(await peer.createOffer());
       await sendSignal(peerId, 'offer', { callId: id, conversationId, video, sdp: peer.localDescription });
       ringTimer = setTimeout(() => {
@@ -152,10 +165,10 @@ export const supabaseCalls: CallService = {
     try {
       const me = await userId();
       if (me) sendSignal(me, 'answered-elsewhere', { callId: id, tab }).catch(() => {});
-      const local = await media(state.video);
+      const [local, servers] = await Promise.all([media(state.video), iceServers()]);
       if (callId !== id) return local.getTracks().forEach((t) => t.stop());
       set({ local });
-      const peer = connect(local);
+      const peer = connect(local, servers);
       await peer.setRemoteDescription(description);
       await peer.setLocalDescription(await peer.createAnswer());
       await send('answer', { sdp: peer.localDescription });

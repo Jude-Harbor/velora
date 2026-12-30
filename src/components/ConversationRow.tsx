@@ -1,3 +1,4 @@
+import { previewOf } from '@/utils/preview';
 import React, { useMemo, useState } from 'react';
 import { useRouter } from 'expo-router';
 import { Bell, BellOff, Mail, MailOpen, Pin, PinOff } from 'lucide-react-native';
@@ -11,8 +12,7 @@ import { ConversationTile } from './ConversationTile';
 export function previewOfMessage(m?: Message): string {
   if (!m) return 'No messages yet';
   if (m.deleted) return m.kind === 'image' ? 'Photo deleted' : m.kind === 'voice' ? 'Voice message deleted' : 'Message deleted';
-  if (m.kind === 'image') return '📷 Photo';
-  if (m.kind === 'voice') return '🎤 Voice message';
+  if (m.kind !== 'text') return previewOf(m);
   return m.text;
 }
 

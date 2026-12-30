@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import { Platform } from 'react-native';
+import { Platform, Vibration } from 'react-native';
 import { usePathname, useRouter } from 'expo-router';
 import { useCall } from '@/hooks/useCall';
 
@@ -36,7 +36,11 @@ export function IncomingCallWatcher() {
   }, [incoming, call.conversationId, call.video, path, router]);
 
   useEffect(() => {
-    if (!incoming || Platform.OS !== 'web') return;
+    if (!incoming) return;
+    if (Platform.OS !== 'web') {
+      Vibration.vibrate([0, 700, 900], true);
+      return () => Vibration.cancel();
+    }
     ring();
     const t = setInterval(ring, 2000);
     return () => clearInterval(t);

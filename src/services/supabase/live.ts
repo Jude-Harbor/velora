@@ -1,7 +1,8 @@
 import { AppState } from 'react-native';
 import { db } from '@/lib/supabase';
 import { connectSignals } from './signals';
-import { Area, forgetSignedUrls, invalidate, userId } from './core';
+import { messageInserted, reactionChanged } from './activity';
+import { Area, forgetCache, forgetSignedUrls, invalidate, userId } from './core';
 
 const TABLES: Record<string, Area[]> = {
   messages: ['chat'],
@@ -12,6 +13,7 @@ const TABLES: Record<string, Area[]> = {
   conversation_prefs: ['chat'],
   contacts: ['profile'],
   profiles: ['profile'],
+  stickers: ['chat'],
   statuses: ['status'],
   status_views: ['status'],
 };
@@ -50,6 +52,10 @@ async function connect() {
   for (const [table, areas] of Object.entries(TABLES)) {
     ch = ch.on('postgres_changes', { event: '*', schema: 'public', table }, () => queue(areas));
   }
+  ch = ch.on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'messages' }, (e) => void messageInserted(e.new as never));
+  for (const event of ['INSERT', 'UPDATE'] as const) {
+    ch = ch.on('postgres_changes', { event, schema: 'public', table: 'message_reactions' }, (e) => void reactionChanged(e.new as never));
+  }
   channel = ch.subscribe();
   heartbeat();
   // Also refreshes others' "online" state, which only changes with time.
@@ -71,6 +77,7 @@ export function startLive() {
     // Deferred: calling Supabase inside this callback can deadlock the auth lock.
     setTimeout(() => {
       forgetSignedUrls();
+      if (!next) forgetCache();
       connect();
       invalidate('chat', 'profile', 'status', 'settings');
     }, 0);

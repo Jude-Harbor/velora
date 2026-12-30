@@ -2,7 +2,7 @@ import { db } from '@/lib/supabase';
 import type { StatusAudienceMode, StatusItem } from '@/types';
 import { STATUS_TTL_MS } from '@/utils/time';
 import type { StatusService } from '../interfaces';
-import { emitters, invalidate, ms, requireUser, signedUrls, unwrap, upload, userId, versions } from './core';
+import { cached, emitters, invalidate, ms, requireUser, signedUrls, unwrap, upload, userId } from './core';
 
 interface Row {
   id: string;
@@ -16,8 +16,6 @@ interface Row {
   created_at: string;
   status_views?: { viewer_id: string }[];
 }
-
-let cache: { version: number; items: Promise<StatusItem[]> } | undefined;
 
 async function load(): Promise<StatusItem[]> {
   if (!(await userId())) return [];
@@ -41,17 +39,10 @@ function toItem(r: Row, mediaUri?: string): StatusItem {
   };
 }
 
+const store = cached('status', 'statuses', load);
+
 export const supabaseStatus: StatusService = {
-  async getStatuses() {
-    if (cache?.version !== versions.status) {
-      const entry = { version: versions.status, items: load() };
-      entry.items.catch(() => {
-        if (cache === entry) cache = undefined;
-      });
-      cache = entry;
-    }
-    return cache.items;
-  },
+  getStatuses: () => store.get(),
   async createStatus(input) {
     const me = await requireUser();
     const path = input.mediaUri ? await upload('status-media', me, input.mediaUri, input.kind === 'video' ? 'mp4' : 'jpg') : null;

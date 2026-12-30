@@ -1,8 +1,9 @@
 import { db } from '@/lib/supabase';
 import type { Conversation, ConversationSummary, ID, Message, MessageKind, Reaction } from '@/types';
 import type { ChatService } from '../interfaces';
-import { emitters, invalidate, ms, requireUser, signedUrls, unwrap, upload, userId, uuid, versions } from './core';
+import { cached, emitters, invalidate, ms, requireUser, signedUrls, unwrap, upload, userId, uuid, versions } from './core';
 import { startLive } from './live';
+import { forgetImage, shrinkImage } from '@/lib/media';
 import { publishTyping, typingIn } from './typing';
 
 interface MessageRow {
@@ -12,6 +13,8 @@ interface MessageRow {
   kind: MessageKind;
   body: string;
   media_path: string | null;
+  file_name?: string | null;
+  file_size?: number | null;
   waveform: number[] | null;
   duration_sec: number | null;
   forwarded: boolean;
@@ -45,22 +48,8 @@ export const receipts = { enabled: true };
 const outbox = new Map<string, Message>();
 const local = new Map<string, Partial<Message>>(); // keeps the local file URI after upload
 
-let inboxCache: { version: number; rows: Promise<InboxRow[]> } | undefined;
-const threadCache = new Map<string, { version: number; list: Promise<Message[]> }>();
-
-function inbox(): Promise<InboxRow[]> {
-  if (inboxCache?.version !== versions.chat) {
-    const entry = {
-      version: versions.chat,
-      rows: userId().then(async (id) => (id ? ((unwrap(await db().rpc('inbox')) ?? []) as InboxRow[]) : [])),
-    };
-    entry.rows.catch(() => {
-      if (inboxCache === entry) inboxCache = undefined;
-    });
-    inboxCache = entry;
-  }
-  return inboxCache.rows;
-}
+const inboxStore = cached('chat', 'inbox', async (): Promise<InboxRow[]> => ((await userId()) ? ((unwrap(await db().rpc('inbox')) ?? []) as InboxRow[]) : []));
+const inbox = () => inboxStore.get();
 
 function toMessage(r: MessageRow, me: string, readUpTo: number, url?: string): Message {
   const reactions: Reaction[] = [];
@@ -78,6 +67,9 @@ function toMessage(r: MessageRow, me: string, readUpTo: number, url?: string): M
     text: r.body,
     imageUri: r.kind === 'image' ? url : undefined,
     audioUri: r.kind === 'voice' ? url : undefined,
+    fileUri: r.kind === 'file' ? url : undefined,
+    fileName: r.file_name ?? undefined,
+    fileSize: r.file_size ?? undefined,
     waveform: r.waveform ?? undefined,
     durationSec: r.duration_sec ?? undefined,
     forwarded: r.forwarded || undefined,
@@ -110,19 +102,25 @@ async function loadThread(conversationId: ID): Promise<Message[]> {
   const rows = ((unwrap(res) ?? []) as MessageRow[]).reverse();
   const urls = await signedUrls('chat-media', rows.flatMap((r) => (r.media_path ? [r.media_path] : [])));
   const seen = readUpTo((await inbox()).find((r) => r.conversation.id === conversationId), me);
+  rows.forEach((r) => r.deleted_at && r.kind === 'image' && forgetImage(r.id));
   return rows.map((r) => toMessage(r, me, seen, r.media_path ? urls.get(r.media_path) : undefined));
 }
 
-async function thread(conversationId: ID): Promise<Message[]> {
-  let entry = threadCache.get(conversationId);
-  if (entry?.version !== versions.chat) {
-    const previous = entry?.list;
-    // If the refresh fails (offline), keep showing what we had.
-    entry = { version: versions.chat, list: loadThread(conversationId).catch((e) => previous ?? Promise.reject(e)) };
-    threadCache.set(conversationId, entry);
+const threads = new Map<string, ReturnType<typeof cached<Message[]>>>();
+function threadStore(conversationId: ID) {
+  let store = threads.get(conversationId);
+  if (!store) {
+    store = cached('chat', `thread:${conversationId}`, () => loadThread(conversationId));
+    threads.set(conversationId, store);
   }
-  return entry.list;
+  return store;
 }
+const thread = (conversationId: ID) => threadStore(conversationId).get();
+
+const patchMessage = (conversationId: ID, messageId: ID, change: (m: Message) => Message) =>
+  threadStore(conversationId).patch((list) => list.map((m) => (m.id === messageId ? change(m) : m)));
+
+const extensionOf = (name?: string) => /\.([a-z0-9]{1,8})$/i.exec(name ?? '')?.[1].toLowerCase() ?? 'bin';
 
 const unsent = (conversationId: ID) => [...outbox.values()].filter((m) => m.conversationId === conversationId);
 
@@ -162,7 +160,7 @@ function toConversation(row: InboxRow): ConversationSummary {
 
 async function fresh(id: string): Promise<Conversation> {
   invalidate('chat', 'profile');
-  const row = (await inbox()).find((r) => r.conversation.id === id);
+  const row = (await inboxStore.fresh()).find((r) => r.conversation.id === id);
   if (!row) throw new Error('Couldn’t open the conversation.');
   return toConversation(row);
 }
@@ -194,7 +192,7 @@ export const supabaseChat: ChatService = {
   async sendMessage(conversationId, input) {
     const me = await requireUser();
     const kind = input.kind ?? 'text';
-    const source = kind === 'voice' ? input.audioUri : kind === 'image' ? input.imageUri : undefined;
+    const source = kind === 'voice' ? input.audioUri : kind === 'image' ? input.imageUri : kind === 'file' ? input.fileUri : undefined;
     const message: Message = {
       id: uuid(),
       conversationId,
@@ -203,6 +201,9 @@ export const supabaseChat: ChatService = {
       text: input.text ?? '',
       imageUri: input.imageUri,
       audioUri: input.audioUri,
+      fileUri: input.fileUri,
+      fileName: input.fileName,
+      fileSize: input.fileSize,
       waveform: input.waveform,
       durationSec: input.durationSec,
       forwarded: input.forwarded,
@@ -214,7 +215,8 @@ export const supabaseChat: ChatService = {
     outbox.set(message.id, message);
     emitters.chat.emit(); // shows immediately from cache
     try {
-      const path = source ? await upload('chat-media', `${conversationId}/${me}`, source, kind === 'voice' ? 'm4a' : 'jpg') : null;
+      const file = source && kind === 'image' ? await shrinkImage(source) : source;
+      const path = file ? await upload('chat-media', `${conversationId}/${me}`, file, kind === 'voice' ? 'm4a' : kind === 'file' ? extensionOf(input.fileName) : 'jpg', kind === 'file') : null;
       unwrap(
         await db().from('messages').insert({
           id: message.id,
@@ -222,13 +224,15 @@ export const supabaseChat: ChatService = {
           kind,
           body: message.text,
           media_path: path,
+          // Only sent for files, so other messages work before the database update is run.
+          ...(kind === 'file' ? { file_name: input.fileName?.slice(0, 200), file_size: input.fileSize } : undefined),
           waveform: input.waveform ?? null,
           duration_sec: input.durationSec ?? null,
           forwarded: !!input.forwarded,
           reply_to: input.replyToId ?? null,
         }),
       );
-      if (source) local.set(message.id, kind === 'voice' ? { audioUri: source } : { imageUri: source });
+      if (source) local.set(message.id, kind === 'voice' ? { audioUri: source } : kind === 'file' ? { fileUri: source } : { imageUri: source });
       outbox.set(message.id, { ...message, status: 'sent' });
       await setPrefs(conversationId, { marked_unread: false, last_read_at: new Date().toISOString() });
     } catch {
@@ -238,11 +242,12 @@ export const supabaseChat: ChatService = {
     return outbox.get(message.id) ?? message;
   },
 
-  async editMessage(_c, messageId, text) {
+  async editMessage(conversationId, messageId, text) {
+    patchMessage(conversationId, messageId, (m) => ({ ...m, text, editedAt: Date.now() }));
     await mutate(() => db().from('messages').update({ body: text, edited_at: new Date().toISOString() }).eq('id', messageId));
   },
 
-  async deleteMessage(_c, messageId) {
+  async deleteMessage(conversationId, messageId) {
     const waiting = outbox.get(messageId);
     outbox.delete(messageId);
     // Only never-delivered messages can be dropped locally; a sent one must also be deleted on the server.
@@ -250,6 +255,7 @@ export const supabaseChat: ChatService = {
       emitters.chat.emit();
       return;
     }
+    patchMessage(conversationId, messageId, (m) => ({ ...m, deleted: true, text: '', imageUri: undefined, audioUri: undefined, reactions: [] }));
     let path: string | null = null;
     await mutate(async () => {
       const res = await db().rpc('delete_message', { msg: messageId });
@@ -257,6 +263,7 @@ export const supabaseChat: ChatService = {
       return res;
     });
     local.delete(messageId);
+    forgetImage(messageId);
     if (path) await db().storage.from('chat-media').remove([path]);
   },
 
@@ -273,6 +280,14 @@ export const supabaseChat: ChatService = {
     const me = await requireUser();
     const current = (await thread(conversationId)).find((m) => m.id === messageId);
     const same = current?.reactions.find((r) => r.emoji === emoji)?.userIds.includes(me);
+    patchMessage(conversationId, messageId, (m) => {
+      const rest = m.reactions.map((r) => ({ ...r, userIds: r.userIds.filter((u) => u !== me) })).filter((r) => r.userIds.length);
+      if (same) return { ...m, reactions: rest };
+      const found = rest.find((r) => r.emoji === emoji);
+      if (found) found.userIds.push(me);
+      else rest.push({ emoji, userIds: [me] });
+      return { ...m, reactions: rest };
+    });
     await mutate(() =>
       same
         ? db().from('message_reactions').delete().eq('message_id', messageId).eq('user_id', me)
@@ -288,6 +303,7 @@ export const supabaseChat: ChatService = {
   async markRead(id) {
     const me = await requireUser();
     const now = new Date().toISOString();
+    inboxStore.patch((rows) => rows.map((r) => (r.conversation.id === id ? { ...r, unread: 0 } : r)));
     if (receipts.enabled) await db().from('conversation_members').update({ receipt_at: now }).eq('conversation_id', id).eq('user_id', me);
     await setPrefs(id, { marked_unread: false, last_read_at: now });
   },

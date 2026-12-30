@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { ScrollView, View } from 'react-native';
+import { Pressable, ScrollView, TextInput, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Ban, Bell, BellOff, MessageCircle, Phone, Pin, Video } from 'lucide-react-native';
 import { AppHeader } from '@/components/AppHeader';
@@ -12,6 +12,8 @@ import { Screen } from '@/components/Screen';
 import { SettingsRow, SettingsSection } from '@/components/SettingsRow';
 import { otherUser, useAppData, useConversation } from '@/hooks/AppData';
 import { services } from '@/services';
+import { setNickname } from '@/services/supabase/extras';
+import { notify } from '@/utils/notify';
 import { useTheme } from '@/theme/ThemeProvider';
 import { formatLastSeen } from '@/utils/time';
 
@@ -23,6 +25,13 @@ export default function ContactDetails() {
   const { users, me, settings } = useAppData();
   const conversation = useConversation(id);
   const [blocking, setBlocking] = useState(false);
+  const [nickname, setName] = useState<string | null>(null);
+  const saveName = () => {
+    if (nickname === null || !user) return;
+    setNickname(user.id, nickname)
+      .then(() => setName(null))
+      .catch(() => notify('Couldn’t save the name', 'Please try again.'));
+  };
   const user = conversation ? otherUser(conversation, users, me?.id) : undefined;
 
   if (!conversation || !user) {
@@ -48,6 +57,28 @@ export default function ContactDetails() {
           <AppText tone="accent" weight="600">
             @{user.username}
           </AppText>
+          {nickname === null ? (
+            <Pressable accessibilityRole="button" onPress={() => setName(user.displayName)} hitSlop={8}>
+              <AppText variant="caption" tone="secondary" weight="600">
+                Edit name
+              </AppText>
+            </Pressable>
+          ) : (
+            <View style={{ flexDirection: 'row', gap: 10, alignItems: 'center', alignSelf: 'stretch' }}>
+              <TextInput
+                autoFocus
+                value={nickname}
+                onChangeText={setName}
+                onSubmitEditing={saveName}
+                maxLength={60}
+                placeholder="Leave empty to use their own name"
+                placeholderTextColor={colors.textTertiary}
+                accessibilityLabel="Contact name"
+                style={{ flex: 1, color: colors.text, fontSize: 16, backgroundColor: colors.surfaceAlt, borderRadius: 14, paddingHorizontal: 14, paddingVertical: 10 }}
+              />
+              <Button title="Save" onPress={saveName} style={{ height: 40, paddingHorizontal: 14 }} />
+            </View>
+          )}
           <AppText variant="caption" tone="secondary">
             {user.online ? 'Online' : formatLastSeen(user.lastSeen)}
           </AppText>

@@ -1,6 +1,6 @@
 import React from 'react';
 import { Tabs } from 'expo-router';
-import { MessageCircle, User, Users } from 'lucide-react-native';
+import { Camera, Clapperboard, MessageCircle, User, Users } from 'lucide-react-native';
 import { BottomNavigation } from '@/components/BottomNavigation';
 import { useAppData } from '@/hooks/AppData';
 
@@ -22,6 +22,8 @@ export default function TabsLayout() {
           items={[
             { key: 'chats', label: 'Chats', badge: unreadChats, icon: ({ color, size }) => <MessageCircle size={size} color={color} /> },
             { key: 'groups', label: 'Groups', badge: unreadGroups, icon: ({ color, size }) => <Users size={size} color={color} /> },
+            { key: 'snap', label: 'Snap', icon: ({ color, size }) => <Camera size={size} color={color} /> },
+            { key: 'reels', label: 'Reels', icon: ({ color, size }) => <Clapperboard size={size} color={color} /> },
             { key: 'profile', label: 'Profile', icon: ({ color, size }) => <User size={size} color={color} /> },
           ]}
         />
@@ -29,6 +31,8 @@ export default function TabsLayout() {
     >
       <Tabs.Screen name="chats" />
       <Tabs.Screen name="groups" />
+      <Tabs.Screen name="snap" />
+      <Tabs.Screen name="reels" />
       <Tabs.Screen name="profile" />
     </Tabs>
   );

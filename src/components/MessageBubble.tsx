@@ -1,7 +1,12 @@
 import React, { memo, useCallback, useEffect } from 'react';
 import { Image, Pressable, View } from 'react-native';
 import Animated, { useAnimatedStyle, useReducedMotion, useSharedValue, withTiming } from 'react-native-reanimated';
-import { Ban, CornerUpLeft, Forward } from 'lucide-react-native';
+import { Ban, CornerUpLeft, Forward, FileText } from 'lucide-react-native';
+import { useCachedImage } from '@/hooks/useCachedImage';
+import { openFile } from '@/lib/openFile';
+import { addSticker, isStickerUrl } from '@/services/supabase/extras';
+import { notify } from '@/utils/notify';
+import { previewOf } from '@/utils/preview';
 import { useTheme } from '@/theme/ThemeProvider';
 import type { DeliveryStatus, ID, Message, User } from '@/types';
 import { formatClock } from '@/utils/time';
@@ -48,7 +53,7 @@ const FULL = 19;
 const TIGHT = 5;
 
 function quotePreview(m: Message) {
-  return m.deleted ? 'Deleted message' : m.kind === 'image' ? '📷 Photo' : m.kind === 'voice' ? '🎤 Voice message' : m.text;
+  return m.deleted ? 'Deleted message' : previewOf(m);
 }
 
 let emojiRe: RegExp | null | undefined;
@@ -68,6 +73,7 @@ function isEmojiOnly(text: string) {
 function MessageBubbleBase(props: Props) {
   const { message: m, deletedBy, mine, meId, senderName, senderColor, replyTo, replyAuthor, showTail, isFirstInGroup, animateIn, removing, highlighted, showReceipts = true, onLongPress, onReply, onQuotePress, onImagePress } = props;
   const { colors } = useTheme();
+  const photo = useCachedImage(m.id, m.kind === 'image' && !m.deleted ? m.imageUri : undefined, !mine);
   const reduceMotion = useReducedMotion();
   const enter = useSharedValue(animateIn ? 0 : 1);
   const exit = useSharedValue(0);
@@ -97,6 +103,7 @@ function MessageBubbleBase(props: Props) {
   });
 
   const isImage = m.kind === 'image' && !m.deleted;
+  const sticker = m.kind === 'sticker' && !m.deleted && isStickerUrl(m.text) ? m.text : undefined;
   const bigEmoji = m.kind === 'text' && !m.deleted && !m.replyToId && !m.forwarded && isEmojiOnly(m.text);
   const bg = mine ? colors.bubbleOut : colors.bubbleIn;
   const fg = mine ? colors.bubbleOutText : colors.bubbleInText;
@@ -115,9 +122,16 @@ function MessageBubbleBase(props: Props) {
   const showQuote = (replyTo || replyMissing) && !m.deleted;
   const hasReactions = m.reactions.length > 0 && !m.deleted;
   const side = mine ? 'flex-end' : 'flex-start';
+  if (m.kind === 'screenshot' && !m.deleted) {
+    return (
+      <AppText variant="caption" tone="accent" weight="600" align="center" style={{ marginTop: 10, marginBottom: 2, paddingHorizontal: 24 }}>
+        📸 {mine ? 'You' : (deletedBy ?? 'They')} took a screenshot
+      </AppText>
+    );
+  }
   if (m.deleted) {
     const who = mine ? 'You' : (deletedBy ?? 'They');
-    const what = m.kind === 'image' ? 'a photo' : m.kind === 'voice' ? 'a voice message' : 'a message';
+    const what = m.kind === 'image' ? 'a photo' : m.kind === 'voice' ? 'a voice message' : m.kind === 'file' ? 'a file' : m.kind === 'sticker' ? 'a sticker' : 'a message';
     return (
       <AppText variant="caption" tone="tertiary" align="center" style={{ marginTop: 10, marginBottom: 2, paddingHorizontal: 24 }}>
         {who} deleted {what}
@@ -181,7 +195,18 @@ function MessageBubbleBase(props: Props) {
         ) : null}
 
         <View style={{ alignSelf: side, paddingTop: hasReactions ? 13 : 0 }}>
-          {bigEmoji ? (
+          {sticker ? (
+            <Pressable
+              accessibilityRole="imagebutton"
+              accessibilityLabel={mine ? 'Sticker' : 'Sticker. Tap to add to your stickers.'}
+              onPress={() => {
+                if (!mine) addSticker(sticker).then(() => notify('Sticker saved', 'It’s in your sticker tab.')).catch(() => {});
+              }}
+              onLongPress={handleLong}
+            >
+              <Image source={{ uri: sticker }} resizeMode="contain" style={{ width: 140, height: 140 }} />
+            </Pressable>
+          ) : bigEmoji ? (
             <AppText style={{ fontSize: 44, lineHeight: 54 }}>{m.text.trim()}</AppText>
           ) : (
             <View
@@ -205,14 +230,34 @@ function MessageBubbleBase(props: Props) {
                 </View>
               ) : m.kind === 'image' && m.imageUri ? (
                 // The empty onLongPress stops a long press from also counting as a tap.
-                <Pressable accessibilityRole="imagebutton" accessibilityLabel="Open photo" onPress={() => onImagePress?.(m.imageUri!)} onLongPress={() => {}} delayLongPress={300}>
-                  <Image source={{ uri: m.imageUri }} style={{ width: 230, height: 230, backgroundColor: colors.surfaceAlt, ...radiiInner(mine, isFirstInGroup, showTail) }} accessibilityLabel="Photo" />
+                <Pressable accessibilityRole="imagebutton" accessibilityLabel="Open photo" onPress={() => photo && onImagePress?.(photo)} onLongPress={() => {}} delayLongPress={300}>
+                  <Image source={photo ? { uri: photo } : undefined} style={{ width: 230, height: 230, backgroundColor: colors.surfaceAlt, ...radiiInner(mine, isFirstInGroup, showTail) }} accessibilityLabel="Photo" />
+                </Pressable>
+              ) : m.kind === 'file' ? (
+                <Pressable accessibilityRole="link" accessibilityLabel={`Open file ${m.fileName}`} onPress={() => m.fileUri && openFile(m.fileUri, m.fileName)} onLongPress={handleLong} style={{ flexDirection: 'row', alignItems: 'center', gap: 10, maxWidth: 240 }}>
+                  <FileText size={26} color={fg} />
+                  <View style={{ flexShrink: 1 }}>
+                    <AppText variant="callout" weight="600" numberOfLines={2} style={{ color: fg }}>
+                      {m.fileName ?? 'File'}
+                    </AppText>
+                    <AppText variant="micro" style={{ color: fg, opacity: 0.7 }}>
+                      {m.fileSize ? `${(m.fileSize / 1024 / 1024).toFixed(m.fileSize > 104857 ? 1 : 2)} MB` : 'File'}
+                    </AppText>
+                  </View>
                 </Pressable>
               ) : m.kind === 'voice' ? (
                 <VoiceMessage message={m} mine={mine} fg={fg} track={mine ? 'rgba(255,255,255,0.22)' : colors.surfaceAlt} />
               ) : (
                 <AppText variant="bubble" style={{ color: fg }}>
-                  {m.text}
+                  {m.text.split(/(@[a-z0-9_]{3,20})/gi).map((part, i) =>
+                    i % 2 ? (
+                      <AppText key={i} variant="bubble" weight="700" style={{ color: fg, textDecorationLine: 'underline' }}>
+                        {part}
+                      </AppText>
+                    ) : (
+                      part
+                    ),
+                  )}
                 </AppText>
               )}
             </View>

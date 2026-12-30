@@ -23,7 +23,7 @@ export interface Reaction {
   userIds: ID[];
 }
 
-export type MessageKind = 'text' | 'image' | 'voice';
+export type MessageKind = 'text' | 'image' | 'voice' | 'file' | 'sticker' | 'screenshot';
 
 export interface Message {
   id: ID;
@@ -34,6 +34,10 @@ export interface Message {
   imageUri?: string;
   /** Local file URI of a recorded voice message. */
   audioUri?: string;
+  /** Shared documents. */
+  fileUri?: string;
+  fileName?: string;
+  fileSize?: number;
   /** 0..1 amplitude bars sampled while recording; used to draw the waveform. */
   waveform?: number[];
   durationSec?: number;
@@ -111,6 +115,9 @@ export interface NewMessageInput {
   text?: string;
   imageUri?: string;
   audioUri?: string;
+  fileUri?: string;
+  fileName?: string;
+  fileSize?: number;
   waveform?: number[];
   durationSec?: number;
   forwarded?: boolean;

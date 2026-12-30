@@ -18,7 +18,8 @@ To try messaging, create two accounts (one in a private window), then in **New c
 
 Calls connect the two browsers directly (WebRTC) using Google's public STUN server to find a route. Some mobile and
 office networks need a relay (TURN): set `EXPO_PUBLIC_TURN_URL`, `EXPO_PUBLIC_TURN_USERNAME` and
-`EXPO_PUBLIC_TURN_CREDENTIAL` from a TURN provider. These end up in the public JavaScript. A call only rings while the
+`EXPO_PUBLIC_TURN_CREDENTIAL` from a TURN provider. Several addresses can be comma-separated. If your provider gives an address that returns a server list instead,
+set `EXPO_PUBLIC_TURN_API_URL`. The phone build needs the same variables. These end up in the public JavaScript. A call only rings while the
 other person has the site open. Browsers can't detect screenshots or screen recording, so there are no notices for them.
 
 ## Deploy to Render
@@ -52,3 +53,8 @@ npm run typecheck
 ## Still to build
 
 End-to-end encryption (see `docs/ENCRYPTION.md`; never custom crypto) and group calls. Screens do not import backends directly. Never store passwords or private keys in `src/services/storage.ts`.
+
+## Database updates
+Run `supabase/002_deletes_typing_calls.sql`, then `supabase/003_social_features.sql`, once each in the SQL Editor.
+Filters are public to everyone signed in; delete unwanted ones from the `filters` table. Screenshot notices need the
+Android app on Android 14 or newer. Notifications only arrive while VELORA is running.

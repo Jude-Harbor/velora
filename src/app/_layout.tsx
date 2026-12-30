@@ -5,6 +5,7 @@ import { View } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { AppText } from '@/components/AppText';
+import { ActivityWatcher } from '@/components/ActivityWatcher';
 import { IncomingCallWatcher } from '@/components/IncomingCallWatcher';
 import { AppDataProvider } from '@/hooks/AppData';
 import { useSeasonalIcon } from '@/hooks/useSeasonalIcon';
@@ -69,6 +70,7 @@ export default function RootLayout() {
             <AppDataProvider>
               <ThemedStack />
               <IncomingCallWatcher />
+      <ActivityWatcher />
             </AppDataProvider>
           ) : (
             <NotConfigured />

@@ -1,7 +1,7 @@
 import { db } from '@/lib/supabase';
 import type { Profile, User } from '@/types';
 import type { ProfileService } from '../interfaces';
-import { emitters, invalidate, ms, requireUser, unwrap, upload, versions } from './core';
+import { cached, emitters, invalidate, ms, requireUser, unwrap, upload } from './core';
 
 const COLORS = ['#E3799A', '#4FA3A5', '#E3A15D', '#7B6FD6', '#5FB57A', '#C46A6A', '#4D8FD1', '#B66BC9'];
 const ONLINE_MS = 90_000;
@@ -29,8 +29,6 @@ function toUser(r: Row): User {
   };
 }
 
-let cache: { version: number; all: Promise<{ me: Profile; others: User[] }> } | undefined;
-
 async function load() {
   const { data } = await db().auth.getSession();
   const session = data.session;
@@ -40,26 +38,25 @@ async function load() {
   const rows = (unwrap(await db().from('profiles').select('*')) ?? []) as Row[];
   const mine = rows.find((r) => r.id === session.user.id);
   const me: Profile = mine ? { ...toUser(mine), displayName: mine.display_name, email: session.user.email ?? '' } : { ...blank, id: session.user.id };
-  return { me, others: rows.filter((r) => r.id !== session.user.id).map(toUser) };
+  // My own names for people replace theirs everywhere. (Missing until the database update is run.)
+  const { data: named } = await db().from('contacts').select('contact_id, nickname');
+  const nicknames = new Map((named ?? []).map((c) => [c.contact_id, c.nickname as string | null]));
+  const others = rows.filter((r) => r.id !== session.user.id).map((r) => {
+    const user = toUser(r);
+    const nickname = nicknames.get(r.id);
+    return nickname ? { ...user, displayName: nickname } : user;
+  });
+  return { me, others };
 }
 
-function all() {
-  if (cache?.version !== versions.profile) {
-    const entry = { version: versions.profile, all: load() };
-    entry.all.catch(() => {
-      if (cache === entry) cache = undefined;
-    });
-    cache = entry;
-  }
-  return cache.all;
-}
+const store = cached('profile', 'profiles', load);
 
 export const supabaseProfile: ProfileService = {
   async getMe() {
-    return (await all()).me;
+    return (await store.get()).me;
   },
   async getContacts() {
-    return (await all()).others;
+    return (await store.get()).others;
   },
   async updateMe(patch) {
     const id = await requireUser();
@@ -77,7 +74,7 @@ export const supabaseProfile: ProfileService = {
     }
     if (Object.keys(row).length) unwrap(await db().from('profiles').update(row).eq('id', id));
     invalidate('profile');
-    return (await all()).me;
+    return (await store.fresh()).me;
   },
   async isUsernameAvailable(username) {
     return !!unwrap(await db().rpc('username_available', { candidate: username }));

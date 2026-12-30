@@ -2,7 +2,7 @@ import { db } from '@/lib/supabase';
 import type { AppSettings } from '@/types';
 import type { SettingsService } from '../interfaces';
 import { receipts } from './chat';
-import { emitters, invalidate, unwrap, userId, versions } from './core';
+import { cached, emitters, invalidate, unwrap, userId } from './core';
 import { presence } from './live';
 
 const defaults: AppSettings = {
@@ -16,8 +16,6 @@ const defaults: AppSettings = {
   messagePreviews: true,
 };
 
-let cache: { version: number; value: Promise<AppSettings> } | undefined;
-
 async function load(): Promise<AppSettings> {
   const id = await userId();
   const base = { ...defaults };
@@ -29,15 +27,12 @@ async function load(): Promise<AppSettings> {
   return value;
 }
 
-function get() {
-  if (cache?.version !== versions.settings) {
-    const entry = { version: versions.settings, value: load() };
-    entry.value.catch(() => {
-      if (cache === entry) cache = undefined;
-    });
-    cache = entry;
-  }
-  return cache.value;
+const store = cached('settings', 'settings', load);
+async function get() {
+  const value = await store.get();
+  receipts.enabled = value.readReceipts;
+  presence.visible = value.onlineVisibility !== 'nobody';
+  return value;
 }
 
 export const supabaseSettings: SettingsService = {
@@ -46,6 +41,7 @@ export const supabaseSettings: SettingsService = {
     const id = await userId();
     if (!id) return;
     const next = { ...(await get()), ...patch };
+    store.patch(() => next); // switches move at once
     unwrap(await db().from('user_settings').upsert({ user_id: id, data: next }));
     if (next.onlineVisibility === 'nobody') await db().from('profiles').update({ last_seen: null }).eq('id', id);
     invalidate('settings');

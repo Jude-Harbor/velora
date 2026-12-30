@@ -1,16 +1,19 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Platform, Pressable, TextInput, View } from 'react-native';
+import { Keyboard, Platform, Pressable, TextInput, View } from 'react-native';
 import { GestureDetector, useExclusiveGestures, usePanGesture, useTapGesture } from 'react-native-gesture-handler';
 import Animated, { FadeIn, FadeOut, LinearTransition, useAnimatedStyle, useDerivedValue, useReducedMotion, useSharedValue, withTiming } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { scheduleOnRN } from 'react-native-worklets';
-import { ArrowUp, Check, ChevronUp, Lock, Mic, Plus, X } from 'lucide-react-native';
+import { ArrowUp, Check, ChevronUp, Lock, Mic, Plus, Smile, X, Keyboard as KeyboardIcon } from 'lucide-react-native';
 import { useVoiceRecorder, VoiceRecording } from '@/audio/useVoiceRecorder';
 import { useGlass } from '@/theme/glass';
+import { usePrefs } from '@/utils/prefs';
 import { useTheme } from '@/theme/ThemeProvider';
 import type { Message } from '@/types';
 import { haptics } from '@/utils/haptics';
+import { previewOf } from '@/utils/preview';
 import { AppText } from './AppText';
+import { EmojiPanel } from './EmojiPanel';
 import { VoiceRecorder } from './VoiceRecorder';
 import { nativeOnly } from '@/utils/motion';
 
@@ -31,6 +34,9 @@ interface Props extends ComposerContext {
   /** Short status messages ("Hold to record"). */
   onNotice?: (message: string) => void;
   bottomInset?: boolean;
+  /** People who can be tagged with @. */
+  mentionable?: { username: string; name: string }[];
+  onSticker?: (url: string) => void;
 }
 
 const LINE_MIN = 34;
@@ -38,19 +44,25 @@ const LINE_MAX = 124;
 const CANCEL_DISTANCE = 90; // slide left this far to cancel
 const LOCK_DISTANCE = 70; // slide up this far to lock
 
-function previewOf(m: Message) {
-  const raw = m.kind === 'image' ? '📷 Photo' : m.kind === 'voice' ? '🎤 Voice message' : m.text;
-  return raw.length > 90 ? `${raw.slice(0, 90).trimEnd()}…` : raw;
-}
+const short = (raw: string) => (raw.length > 90 ? `${raw.slice(0, 90).trimEnd()}…` : raw);
 
-export function MessageComposer({ reply, editing, onTyping, onSend, onSaveEdit, onAttach, onSendVoice, onCancelContext, onNotice, bottomInset = true }: Props) {
+export function MessageComposer({ reply, editing, onTyping, onSend, onSaveEdit, onAttach, onSendVoice, onCancelContext, onNotice, bottomInset = true, mentionable = [], onSticker }: Props) {
   const { colors } = useTheme();
   const insets = useSafeAreaInsets();
   const reduceMotion = useReducedMotion();
   const glass = useGlass('bar');
+  const { enterSends } = usePrefs();
   const inputRef = useRef<React.ComponentRef<typeof TextInput>>(null);
   const [text, setText] = useState('');
   const [armed, setArmed] = useState(false);
+  const [emojiOpen, setEmojiOpen] = useState(false);
+  // "@al" at the end of the text suggests matching people.
+  const tag = /(?:^|\s)@([a-z0-9_]*)$/i.exec(text)?.[1]?.toLowerCase();
+  const matches = tag === undefined ? [] : mentionable.filter((m) => m.username.startsWith(tag) || m.name.toLowerCase().startsWith(tag)).slice(0, 5);
+  const change = (value: string) => {
+    setText(value);
+    if (!editing) onTyping?.(value.length > 0);
+  };
   const [inputH, setInputH] = useState(LINE_MIN);
 
   // Latest props for callbacks that are captured by gesture worklets.
@@ -206,7 +218,7 @@ export function MessageComposer({ reply, editing, onTyping, onSend, onSaveEdit, 
     onCancelContext();
   };
 
-  const context = editing ? { label: 'Editing message', body: previewOf(editing) } : reply ? { label: `Replying to ${reply.author}`, body: previewOf(reply.message) } : null;
+  const context = editing ? { label: 'Editing message', body: short(previewOf(editing)) } : reply ? { label: `Replying to ${reply.author}`, body: short(previewOf(reply.message)) } : null;
   const actionLabel = handsFree ? 'Send voice message' : editing ? 'Save edit' : 'Send';
 
   return (
@@ -228,6 +240,21 @@ export function MessageComposer({ reply, editing, onTyping, onSend, onSaveEdit, 
         </Animated.View>
       ) : null}
 
+      {matches.length ? (
+        <View style={[glass, { marginHorizontal: 12, borderRadius: 18, paddingVertical: 4 }]}>
+          {matches.map((m) => (
+            <Pressable key={m.username} accessibilityRole="button" accessibilityLabel={`Tag ${m.name}`} onPress={() => change(text.replace(/@[a-z0-9_]*$/i, `@${m.username} `))} style={{ flexDirection: 'row', gap: 8, paddingHorizontal: 14, paddingVertical: 9 }}>
+              <AppText variant="callout" weight="600">
+                {m.name}
+              </AppText>
+              <AppText variant="callout" tone="tertiary">
+                @{m.username}
+              </AppText>
+            </Pressable>
+          ))}
+        </View>
+      ) : null}
+
       <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 8, paddingHorizontal: 12, paddingTop: 8 }}>
         {!recording && !editing ? (
           <Pressable accessibilityRole="button" accessibilityLabel="Attach" onPress={onAttach} style={[glass, { width: 38, height: 38, borderRadius: 19, alignItems: 'center', justifyContent: 'center' }]}>
@@ -245,20 +272,36 @@ export function MessageComposer({ reply, editing, onTyping, onSend, onSaveEdit, 
             <TextInput
               ref={inputRef}
               value={text}
-              onChangeText={(value) => {
-                setText(value);
-                if (!editing) onTyping?.(value.length > 0);
-              }}
+              onChangeText={change}
+              onFocus={() => setEmojiOpen(false)}
               onKeyPress={onKeyPress}
               placeholder={editing ? 'Edit message' : 'Message'}
               placeholderTextColor={colors.textTertiary}
               multiline
+              submitBehavior={Platform.OS !== 'web' && enterSends ? 'submit' : 'newline'}
+              returnKeyType={Platform.OS !== 'web' && enterSends ? 'send' : 'default'}
+              onSubmitEditing={Platform.OS !== 'web' && enterSends ? submitText : undefined}
               maxLength={4000}
               onContentSizeChange={(e) => setInputH(Math.min(LINE_MAX, Math.max(LINE_MIN, Math.ceil(e.nativeEvent.contentSize.height) + 12)))}
               accessibilityLabel="Message"
               style={[{ flex: 1, color: colors.text, fontSize: 16, lineHeight: 21, paddingTop: 6, paddingBottom: 6, height: text.length ? inputH : LINE_MIN }, Platform.select({ web: { outlineStyle: 'none' } as object })]}
             />
           )}
+
+          {!recording ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={emojiOpen ? 'Show keyboard' : 'Emojis and stickers'}
+              onPress={() => {
+                if (emojiOpen) inputRef.current?.focus();
+                else Keyboard.dismiss();
+                setEmojiOpen(!emojiOpen);
+              }}
+              style={{ width: 32, height: 32, marginBottom: 1, alignItems: 'center', justifyContent: 'center' }}
+            >
+              {emojiOpen ? <KeyboardIcon size={21} color={colors.textSecondary} /> : <Smile size={21} color={colors.textSecondary} />}
+            </Pressable>
+          ) : null}
 
           <View style={{ width: 32, height: 32, marginBottom: 1 }}>
             <Animated.View pointerEvents="none" style={[{ position: 'absolute', bottom: 46, left: -2, width: 36, height: 64, borderRadius: 18, backgroundColor: colors.surfaceAlt, alignItems: 'center', justifyContent: 'center', gap: 2 }, lockHintStyle]}>
@@ -303,6 +346,7 @@ export function MessageComposer({ reply, editing, onTyping, onSend, onSaveEdit, 
           </View>
         </Animated.View>
       </View>
+      {emojiOpen ? <EmojiPanel onEmoji={(e) => change(text + e)} onSticker={(url) => onSticker?.(url)} /> : null}
     </View>
   );
 }

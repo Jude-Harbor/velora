@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
-import { ScrollView } from 'react-native';
+import { Platform, ScrollView } from 'react-native';
+import { setPrefs, usePrefs } from '@/utils/prefs';
 import { useRouter } from 'expo-router';
-import { AtSign, Ban, Bell, Eye, EyeOff, LogOut, Moon, MonitorSmartphone, Mail, PhoneCall, Smartphone, Sun, Timer, Trash2, Users, MessageSquare, ShieldCheck, Lock } from 'lucide-react-native';
+import { AtSign, Ban, Bell, Eye, EyeOff, LogOut, Moon, MonitorSmartphone, Mail, PhoneCall, Smartphone, Sun, Timer, Trash2, Users, MessageSquare, ShieldCheck, Lock, CornerDownLeft, Download } from 'lucide-react-native';
 import { AppHeader } from '@/components/AppHeader';
 import { Choice, ChoiceSheet } from '@/components/ChoiceSheet';
 import { ConfirmationSheet } from '@/components/ConfirmationSheet';
@@ -31,6 +32,7 @@ export default function SettingsScreen() {
   const router = useRouter();
   const { colors, preference, setPreference } = useTheme();
   const { settings, me } = useAppData();
+  const prefs = usePrefs();
   const [sheet, setSheet] = useState<Sheet>(null);
   const [confirm, setConfirm] = useState<'logout' | 'delete' | null>(null);
   const [busy, setBusy] = useState(false);
@@ -68,6 +70,13 @@ export default function SettingsScreen() {
           {themeRow('dark', 'Dark', Moon)}
           {themeRow('system', 'System default', Smartphone, true)}
         </SettingsSection>
+
+        {Platform.OS !== 'web' ? (
+          <SettingsSection title="Chats">
+            <SettingsRow icon={ic(CornerDownLeft)} title="Enter key sends" toggle={{ value: prefs.enterSends, onChange: (v) => setPrefs({ enterSends: v }) }} />
+            <SettingsRow icon={ic(Download)} title="Save photos to gallery" toggle={{ value: prefs.saveToGallery, onChange: (v) => setPrefs({ saveToGallery: v }) }} last />
+          </SettingsSection>
+        ) : null}
 
         <SettingsSection title="Privacy">
           <SettingsRow icon={ic(Eye)} title="Online visibility" value={label(visibilityOptions, settings.onlineVisibility)} onPress={() => setSheet('online')} />

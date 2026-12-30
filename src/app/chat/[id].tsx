@@ -24,6 +24,7 @@ import { TypingIndicator } from '@/components/TypingIndicator';
 import { conversationTitle, otherUser, useAppData, useConversation, useMessages } from '@/hooks/AppData';
 import { services } from '@/services';
 import { useGlass } from '@/theme/glass';
+import { useScreenshotAlert } from '@/hooks/useScreenshotAlert';
 import { useTheme } from '@/theme/ThemeProvider';
 import type { Message } from '@/types';
 import { haptics } from '@/utils/haptics';
@@ -52,6 +53,15 @@ function ChatScreenInner() {
   const { users, me, settings } = useAppData();
   const conversation = useConversation(id);
   const { messages, loading } = useMessages(id);
+  const lastShot = useRef(0);
+  useScreenshotAlert(
+    useCallback(() => {
+      // One notice even if several screenshots are taken in a row.
+      if (!id || Date.now() - lastShot.current < 5000) return;
+      lastShot.current = Date.now();
+      services.chat.sendMessage(id, { kind: 'screenshot' });
+    }, [id]),
+  );
   const [mountedAt] = useState(() => Date.now());
 
   const [selected, setSelected] = useState<Message | null>(null);
@@ -287,6 +297,7 @@ function ChatScreenInner() {
       </View>
 
       <KeyboardAvoidingView behavior="padding" style={{ flex: 1 }}>
+        <View style={{ flex: 1 }}>
         <Animated.FlatList
           ref={listRef as never}
           inverted
@@ -390,6 +401,11 @@ function ChatScreenInner() {
           {...composerContext}
           bottomInset={!keyboardUp}
           onSend={send}
+          mentionable={conversation.memberIds.filter((u) => u !== meId && users[u]?.username).map((u) => ({ username: users[u].username, name: users[u].displayName }))}
+          onSticker={(url) => {
+            services.chat.sendMessage(conversation.id, { kind: 'sticker', text: url, replyToId: replyTo?.id });
+            setReplyTo(null);
+          }}
           onTyping={(typing) => services.chat.setTyping(conversation.id, typing)}
           onSaveEdit={(text) => {
             if (editing) services.chat.editMessage(conversation.id, editing.id, text);
@@ -403,6 +419,7 @@ function ChatScreenInner() {
           onNotice={setToast}
           onSendVoice={sendVoice}
         />
+        </View>
         </View>
       </KeyboardAvoidingView>
 
@@ -457,6 +474,10 @@ function ChatScreenInner() {
         }}
       />
       <AttachmentPicker
+        onFile={(file) => {
+          services.chat.sendMessage(conversation.id, { kind: 'file', fileUri: file.uri, fileName: file.name, fileSize: file.size, replyToId: replyTo?.id });
+          setReplyTo(null);
+        }}
         visible={attachOpen}
         onClose={() => setAttachOpen(false)}
         onPicked={(uri) => services.chat.sendMessage(conversation.id, { kind: 'image', imageUri: uri, replyToId: replyTo?.id }).then(() => setReplyTo(null))}
