@@ -7,26 +7,36 @@ import type { Filter } from '@/services/supabase/extras';
 
 export interface CameraHandle {
   capture: () => void;
+  /** Switches between the front and back camera. */
+  flip: () => void;
+}
+
+/** What the camera page reports. */
+export interface CameraEvent {
+  ready?: boolean;
+  tracking?: boolean;
+  face?: boolean;
+  photo?: string;
+  error?: string;
 }
 export interface FilterCameraProps {
   ref?: React.Ref<CameraHandle>;
   filter: Filter | null;
-  onPhoto: (dataUrl: string) => void;
-  onError: (message: string) => void;
+  onEvent: (event: CameraEvent) => void;
 }
 
 const HTML = cameraHtml('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.5.0');
 
-export function FilterCamera({ ref, filter, onPhoto, onError }: FilterCameraProps) {
+export function FilterCamera({ ref, filter, onEvent }: FilterCameraProps) {
   const web = useRef<WebView<object>>(null);
   const [allowed, setAllowed] = useState(false);
   const [ready, setReady] = useState(false);
   const send = useCallback((message: object) => web.current?.injectJavaScript(`window.velora && window.velora(${JSON.stringify(message)}); true;`), []);
-  useImperativeHandle(ref, () => ({ capture: () => send({ capture: true }) }), [send]);
+  useImperativeHandle(ref, () => ({ capture: () => send({ capture: true }), flip: () => send({ flip: true }) }), [send]);
 
   useEffect(() => {
-    requestCameraPermissionsAsync().then((p) => (p.granted ? setAllowed(true) : onError('Allow camera access to use filters.')));
-  }, [onError]);
+    requestCameraPermissionsAsync().then((p) => (p.granted ? setAllowed(true) : onEvent({ error: 'Allow camera access to use filters.' })));
+  }, [onEvent]);
   useEffect(() => {
     if (ready) send({ filter });
   }, [ready, filter, send]);
@@ -42,10 +52,9 @@ export function FilterCamera({ ref, filter, onPhoto, onError }: FilterCameraProp
       allowsInlineMediaPlayback
       mediaCapturePermissionGrantType="grant"
       onMessage={(e: WebViewMessageEvent) => {
-        const m = JSON.parse(e.nativeEvent.data);
+        const m = JSON.parse(e.nativeEvent.data) as CameraEvent;
         if (m.ready) setReady(true);
-        if (m.photo) onPhoto(m.photo);
-        if (m.error) onError(m.error);
+        onEvent(m);
       }}
       style={{ flex: 1, backgroundColor: '#000' }}
     />

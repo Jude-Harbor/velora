@@ -2,24 +2,23 @@ import React, { useCallback, useEffect, useImperativeHandle, useRef, useState } 
 import { cameraHtml } from '@/snap/cameraHtml';
 import type { FilterCameraProps } from './FilterCamera';
 
-export type { CameraHandle, FilterCameraProps } from './FilterCamera';
+export type { CameraEvent, CameraHandle, FilterCameraProps } from './FilterCamera';
 
-export function FilterCamera({ ref, filter, onPhoto, onError }: FilterCameraProps) {
+export function FilterCamera({ ref, filter, onEvent }: FilterCameraProps) {
   const frame = useRef<HTMLIFrameElement>(null);
   const [ready, setReady] = useState(false);
   const send = useCallback((message: object) => frame.current?.contentWindow?.postMessage(message, '*'), []);
-  useImperativeHandle(ref, () => ({ capture: () => send({ capture: true }) }), [send]);
+  useImperativeHandle(ref, () => ({ capture: () => send({ capture: true }), flip: () => send({ flip: true }) }), [send]);
 
   useEffect(() => {
     const listen = (e: MessageEvent) => {
       if (e.source !== frame.current?.contentWindow) return;
       if (e.data?.ready) setReady(true);
-      if (e.data?.photo) onPhoto(e.data.photo);
-      if (e.data?.error) onError(e.data.error);
+      onEvent(e.data ?? {});
     };
     window.addEventListener('message', listen);
     return () => window.removeEventListener('message', listen);
-  }, [onPhoto, onError]);
+  }, [onEvent]);
   useEffect(() => {
     if (ready) send({ filter });
   }, [ready, filter, send]);

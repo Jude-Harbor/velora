@@ -2,10 +2,10 @@ import React, { useCallback, useRef, useState } from 'react';
 import { Image, Platform, Pressable, ScrollView, TextInput, View } from 'react-native';
 import { useFocusEffect, useIsFocused, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Download, Plus, Search, Send, X } from 'lucide-react-native';
+import { CirclePlus, Download, Plus, Search, Send, SwitchCamera, X } from 'lucide-react-native';
 import { AppText } from '@/components/AppText';
 import { ConfirmationSheet } from '@/components/ConfirmationSheet';
-import { CameraHandle, FilterCamera } from '@/components/FilterCamera';
+import { CameraEvent, CameraHandle, FilterCamera } from '@/components/FilterCamera';
 import { ForwardSheet } from '@/components/ForwardSheet';
 import { Screen } from '@/components/Screen';
 import { useAppData } from '@/hooks/AppData';
@@ -13,6 +13,7 @@ import { saveImage } from '@/lib/media';
 import { photoFile } from '@/lib/photoFile';
 import { services } from '@/services';
 import { deleteFilter, Filter, getFilters } from '@/services/supabase/extras';
+import { BUILT_IN_FILTERS } from '@/snap/builtInFilters';
 import { useTheme } from '@/theme/ThemeProvider';
 import { notify } from '@/utils/notify';
 
@@ -30,16 +31,46 @@ export default function SnapScreen() {
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [removing, setRemoving] = useState<Filter | null>(null);
+  const [tracking, setTracking] = useState(false);
+  const [noFace, setNoFace] = useState(false);
+  const [posting, setPosting] = useState(false);
+  // Changing this restarts the camera.
+  const [attempt, setAttempt] = useState(0);
 
   const load = useCallback(() => {
     getFilters().then(setFilters).catch(() => {});
   }, []);
   useFocusEffect(load);
 
-  const onPhoto = useCallback((data: string) => {
-    photoFile(data).then(setPhoto).catch(() => notify('Couldn’t take the photo', 'Please try again.'));
+  const onEvent = useCallback((e: CameraEvent) => {
+    if (e.ready) {
+      setError(null);
+      setTracking(false);
+    }
+    if (e.tracking) setTracking(true);
+    if (e.face !== undefined) setNoFace(!e.face);
+    if (e.error) setError(e.error);
+    if (e.photo) photoFile(e.photo).then(setPhoto).catch(() => notify('Couldn’t take the photo', 'Please try again.'));
   }, []);
-  const shown = filters.filter((f) => f.name.toLowerCase().includes(query.trim().toLowerCase()));
+  const shown = [...BUILT_IN_FILTERS, ...filters].filter((f) => f.name.toLowerCase().includes(query.trim().toLowerCase()));
+  const hint = error ?? (chosen && !tracking ? 'Loading filters…' : chosen && noFace ? 'Point the camera at a face' : null);
+  const retry = () => {
+    setError(null);
+    setTracking(false);
+    setAttempt((n) => n + 1);
+  };
+  const postStatus = () => {
+    if (!photo || posting) return;
+    setPosting(true);
+    services.status
+      .createStatus({ kind: 'photo', mediaUri: photo, audience: { mode: 'all', userIds: [] } })
+      .then(() => {
+        setPhoto(null);
+        notify('Posted', 'Your photo is on your status for 24 hours.');
+      })
+      .catch(() => notify('Couldn’t post', 'Check your connection and try again.'))
+      .finally(() => setPosting(false));
+  };
   const circle = { width: 52, height: 52, borderRadius: 26, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(255,255,255,0.18)' } as const;
 
   return (
@@ -49,7 +80,7 @@ export default function SnapScreen() {
           <Image source={{ uri: photo }} resizeMode="contain" style={{ flex: 1 }} accessibilityLabel="Your photo" />
         ) : focused ? (
           // Only running while this tab is open, so the camera light goes off elsewhere.
-          <FilterCamera ref={camera} filter={chosen} onPhoto={onPhoto} onError={setError} />
+          <FilterCamera key={attempt} ref={camera} filter={chosen} onEvent={onEvent} />
         ) : null}
       </View>
 
@@ -69,10 +100,12 @@ export default function SnapScreen() {
               </Pressable>
             ) : null}
           </View>
-          {error ? (
-            <AppText variant="caption" align="center" style={{ color: '#FFFFFF', backgroundColor: 'rgba(0,0,0,0.6)', borderRadius: 12, padding: 8 }}>
-              {error}
-            </AppText>
+          {hint ? (
+            <Pressable accessibilityRole={error ? 'button' : 'text'} disabled={!error} onPress={retry}>
+              <AppText variant="caption" align="center" style={{ color: '#FFFFFF', backgroundColor: 'rgba(0,0,0,0.6)', borderRadius: 12, padding: 8 }}>
+                {error ? `${error} Tap to retry.` : hint}
+              </AppText>
+            </Pressable>
           ) : null}
         </View>
       ) : null}
@@ -85,6 +118,9 @@ export default function SnapScreen() {
             </Pressable>
             <Pressable accessibilityRole="button" accessibilityLabel="Save photo" onPress={() => saveImage(photo).then(() => notify('Saved', 'The photo was saved.')).catch(() => notify('Couldn’t save', 'Please try again.'))} style={circle}>
               <Download size={24} color="#FFFFFF" />
+            </Pressable>
+            <Pressable accessibilityRole="button" accessibilityLabel="Post to my status" disabled={posting} onPress={postStatus} style={[circle, { opacity: posting ? 0.4 : 1 }]}>
+              <CirclePlus size={24} color="#FFFFFF" />
             </Pressable>
             <Pressable accessibilityRole="button" accessibilityLabel="Send to a chat" onPress={() => setSending(true)} style={[circle, { backgroundColor: colors.primary }]}>
               <Send size={22} color={colors.onPrimary} />
@@ -104,7 +140,13 @@ export default function SnapScreen() {
                 </Pressable>
               ))}
             </ScrollView>
-            <Pressable accessibilityRole="button" accessibilityLabel="Take photo" onPress={() => camera.current?.capture()} style={{ alignSelf: 'center', width: 68, height: 68, borderRadius: 34, borderWidth: 4, borderColor: '#FFFFFF', backgroundColor: 'rgba(255,255,255,0.25)' }} />
+            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 34 }}>
+              <View style={{ width: 52 }} />
+              <Pressable accessibilityRole="button" accessibilityLabel="Take photo" onPress={() => camera.current?.capture()} style={{ width: 68, height: 68, borderRadius: 34, borderWidth: 4, borderColor: '#FFFFFF', backgroundColor: 'rgba(255,255,255,0.25)' }} />
+              <Pressable accessibilityRole="button" accessibilityLabel="Switch camera" onPress={() => camera.current?.flip()} style={circle}>
+                <SwitchCamera size={23} color="#FFFFFF" />
+              </Pressable>
+            </View>
           </>
         )}
       </View>

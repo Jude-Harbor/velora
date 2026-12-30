@@ -11,58 +11,79 @@ export const cameraHtml = (library: string) => `<!doctype html>
 <script type="module">
 const video = document.querySelector('video'), canvas = document.querySelector('canvas'), ctx = canvas.getContext('2d');
 const send = (m) => window.ReactNativeWebView ? window.ReactNativeWebView.postMessage(JSON.stringify(m)) : parent.postMessage(m, '*');
-let filter = null, art = null, tracker = null;
+let filter = null, art = null, tracker = null, facing = 'user', faces = [], lastTime = -1, hadFace = null;
+
+function load(next) {
+  filter = next; art = null;
+  if (!next) return;
+  const img = new Image();
+  img.crossOrigin = 'anonymous';
+  img.onload = () => { if (filter === next) art = img; };
+  img.onerror = () => send({ error: 'That filter couldn’t load.' });
+  img.src = next.imageUrl;
+}
 
 window.velora = (m) => {
-  if (m.capture) send({ photo: canvas.toDataURL('image/jpeg', 0.9) });
-  if ('filter' in m) {
-    filter = m.filter; art = null;
-    if (filter) {
-      const img = new Image();
-      img.crossOrigin = 'anonymous';
-      img.onload = () => { if (filter && img.src === filter.imageUrl) art = img; };
-      img.src = filter.imageUrl;
-    }
-  }
+  // The photo is exactly what is on screen.
+  if (m.capture && canvas.width) send({ photo: canvas.toDataURL('image/jpeg', 0.9) });
+  if ('filter' in m) load(m.filter);
+  if (m.flip) { facing = facing === 'user' ? 'environment' : 'user'; openCamera(); }
 };
 addEventListener('message', (e) => { if (e.source === parent && e.data && typeof e.data === 'object') window.velora(e.data); });
 
 function frame() {
-  const w = video.videoWidth, h = video.videoHeight;
-  if (w) {
-    if (canvas.width !== w) { canvas.width = w; canvas.height = h; }
-    // Mirrored, like a selfie.
-    ctx.save(); ctx.translate(w, 0); ctx.scale(-1, 1); ctx.drawImage(video, 0, 0, w, h); ctx.restore();
-    const face = tracker && art ? tracker.detectForVideo(video, performance.now()).faceLandmarks[0] : null;
-    if (face) {
-      const p = (i) => ({ x: w - face[i].x * w, y: face[i].y * h });
-      let a = p(234), b = p(454);
-      if (a.x > b.x) [a, b] = [b, a];
-      const top = p(10), chin = p(152);
-      const size = Math.hypot(b.x - a.x, b.y - a.y);
-      const x = (a.x + b.x + top.x + chin.x) / 4, y = (a.y + b.y + top.y + chin.y) / 4;
-      const width = filter.width * size, height = width * art.height / art.width;
-      ctx.save(); ctx.translate(x, y); ctx.rotate(Math.atan2(b.y - a.y, b.x - a.x));
-      ctx.drawImage(art, filter.offsetX * size - width / 2, filter.offsetY * size - height / 2, width, height);
-      ctx.restore();
-    }
-  }
   requestAnimationFrame(frame);
+  const w = video.videoWidth, h = video.videoHeight;
+  if (!w || video.readyState < 2) return;
+  if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+  // The front camera is mirrored, like a selfie.
+  const mirror = facing === 'user';
+  ctx.save(); if (mirror) { ctx.translate(w, 0); ctx.scale(-1, 1); } ctx.drawImage(video, 0, 0, w, h); ctx.restore();
+  if (!tracker || !art) return;
+  if (video.currentTime !== lastTime) {
+    lastTime = video.currentTime;
+    faces = tracker.detectForVideo(video, performance.now()).faceLandmarks;
+  }
+  if (hadFace !== (faces.length > 0)) { hadFace = faces.length > 0; send({ face: hadFace }); }
+  for (const face of faces) {
+    const p = (i) => ({ x: (mirror ? 1 - face[i].x : face[i].x) * w, y: face[i].y * h });
+    let a = p(234), b = p(454);
+    if (a.x > b.x) [a, b] = [b, a];
+    const top = p(10), chin = p(152);
+    const size = Math.hypot(b.x - a.x, b.y - a.y);
+    const x = (a.x + b.x + top.x + chin.x) / 4, y = (a.y + b.y + top.y + chin.y) / 4;
+    const width = filter.width * size, height = width * art.height / art.width;
+    ctx.save(); ctx.translate(x, y); ctx.rotate(Math.atan2(b.y - a.y, b.x - a.x));
+    ctx.drawImage(art, filter.offsetX * size - width / 2, filter.offsetY * size - height / 2, width, height);
+    ctx.restore();
+  }
+}
+
+async function openCamera() {
+  video.srcObject?.getTracks().forEach((t) => t.stop());
+  try {
+    video.srcObject = await navigator.mediaDevices.getUserMedia({ video: { facingMode: facing, width: { ideal: 720 }, height: { ideal: 1280 } } });
+    await video.play();
+    return true;
+  } catch {
+    send({ error: 'Allow camera access to use filters.' });
+    return false;
+  }
 }
 
 async function start() {
-  try {
-    video.srcObject = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user', width: { ideal: 720 }, height: { ideal: 1280 } } });
-    await video.play();
-  } catch { return send({ error: 'Allow camera access to use filters.' }); }
+  if (!(await openCamera())) return;
   frame();
   send({ ready: true });
   try {
     const { FaceLandmarker, FilesetResolver } = await import('${library}/vision_bundle.mjs');
     tracker = await FaceLandmarker.createFromOptions(await FilesetResolver.forVisionTasks('${library}/wasm'), {
-      baseOptions: { modelAssetPath: '${MODEL}' }, runningMode: 'VIDEO', numFaces: 1 });
+      baseOptions: { modelAssetPath: '${MODEL}' }, runningMode: 'VIDEO', numFaces: 3 });
+    // The first detection is slow, so get it out of the way before saying filters are ready.
+    tracker.detectForVideo(video, performance.now());
     send({ tracking: true });
-  } catch { send({ error: 'Filters couldn’t load. Check your connection.' }); }
+  } catch { send({ error: 'Filters couldn’t load. Check your connection and try again.' }); }
 }
+addEventListener('pagehide', () => video.srcObject?.getTracks().forEach((t) => t.stop()));
 start();
 </script></body></html>`;
