@@ -228,6 +228,7 @@ function ChatScreenInner() {
     router.push({ pathname: '/call/[id]', params: { id: conversation.id, mode: 'outgoing', video: video ? '1' : '0' } });
 
   const send = (text: string) => {
+    services.chat.setTyping(conversation.id, false);
     services.chat.sendMessage(conversation.id, { text, replyToId: replyTo?.id });
     setReplyTo(null);
   };
@@ -350,6 +351,7 @@ function ChatScreenInner() {
                 message={m}
                 mine={m.senderId === meId}
                 meId={meId}
+                deletedBy={sender?.displayName.split(' ')[0]}
                 senderName={isGroup ? sender?.displayName : undefined}
                 senderColor={sender?.avatarColor}
                 replyTo={replied}
@@ -388,6 +390,7 @@ function ChatScreenInner() {
           {...composerContext}
           bottomInset={!keyboardUp}
           onSend={send}
+          onTyping={(typing) => services.chat.setTyping(conversation.id, typing)}
           onSaveEdit={(text) => {
             if (editing) services.chat.editMessage(conversation.id, editing.id, text);
             setEditing(null);

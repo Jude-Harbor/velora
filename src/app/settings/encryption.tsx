@@ -33,8 +33,11 @@ export default function Encryption() {
         <Block title="Who else could read them">
           Whoever runs this VELORA server, and the hosting provider, can technically access stored content. Profile and group pictures can be opened by anyone who has their link.
         </Block>
+        <Block title="Calls">
+          Call audio and video go directly between the two devices, encrypted in transit. The other person’s device can learn your IP address.
+        </Block>
         <Block title="Not available yet">
-          End-to-end encryption and calls.
+          End-to-end encryption of messages and files.
         </Block>
       </ScrollView>
     </Screen>

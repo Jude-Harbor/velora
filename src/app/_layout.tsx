@@ -5,6 +5,7 @@ import { View } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { AppText } from '@/components/AppText';
+import { IncomingCallWatcher } from '@/components/IncomingCallWatcher';
 import { AppDataProvider } from '@/hooks/AppData';
 import { useSeasonalIcon } from '@/hooks/useSeasonalIcon';
 import { supabaseConfigured } from '@/lib/supabase';
@@ -67,6 +68,7 @@ export default function RootLayout() {
           {supabaseConfigured ? (
             <AppDataProvider>
               <ThemedStack />
+              <IncomingCallWatcher />
             </AppDataProvider>
           ) : (
             <NotConfigured />

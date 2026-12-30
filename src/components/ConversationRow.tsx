@@ -10,7 +10,7 @@ import { ConversationTile } from './ConversationTile';
 
 export function previewOfMessage(m?: Message): string {
   if (!m) return 'No messages yet';
-  if (m.deleted) return 'Message deleted';
+  if (m.deleted) return m.kind === 'image' ? 'Photo deleted' : m.kind === 'voice' ? 'Voice message deleted' : 'Message deleted';
   if (m.kind === 'image') return '📷 Photo';
   if (m.kind === 'voice') return '🎤 Voice message';
   return m.text;

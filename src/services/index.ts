@@ -6,8 +6,8 @@ import type {
   SettingsService,
   StatusService,
 } from './interfaces';
-import { calls } from './calls';
 import { supabaseAuth } from './supabase/auth';
+import { supabaseCalls } from './supabase/calls';
 import { supabaseChat } from './supabase/chat';
 import { supabaseProfile } from './supabase/profile';
 import { supabaseSettings } from './supabase/settings';
@@ -23,6 +23,6 @@ export interface Services {
 }
 
 /** Single composition point for the app's backends. */
-export const services: Services = { auth: supabaseAuth, profile: supabaseProfile, chat: supabaseChat, status: supabaseStatus, settings: supabaseSettings, calls };
+export const services: Services = { auth: supabaseAuth, profile: supabaseProfile, chat: supabaseChat, status: supabaseStatus, settings: supabaseSettings, calls: supabaseCalls };
 
 export * from './interfaces';

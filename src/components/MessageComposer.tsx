@@ -24,6 +24,7 @@ export interface ComposerContext {
 interface Props extends ComposerContext {
   onSend: (text: string) => void;
   onSaveEdit: (text: string) => void;
+  onTyping?: (typing: boolean) => void;
   onAttach: () => void;
   onSendVoice: (recording: VoiceRecording) => void;
   onCancelContext: () => void;
@@ -42,7 +43,7 @@ function previewOf(m: Message) {
   return raw.length > 90 ? `${raw.slice(0, 90).trimEnd()}…` : raw;
 }
 
-export function MessageComposer({ reply, editing, onSend, onSaveEdit, onAttach, onSendVoice, onCancelContext, onNotice, bottomInset = true }: Props) {
+export function MessageComposer({ reply, editing, onTyping, onSend, onSaveEdit, onAttach, onSendVoice, onCancelContext, onNotice, bottomInset = true }: Props) {
   const { colors } = useTheme();
   const insets = useSafeAreaInsets();
   const reduceMotion = useReducedMotion();
@@ -244,7 +245,10 @@ export function MessageComposer({ reply, editing, onSend, onSaveEdit, onAttach, 
             <TextInput
               ref={inputRef}
               value={text}
-              onChangeText={setText}
+              onChangeText={(value) => {
+                setText(value);
+                if (!editing) onTyping?.(value.length > 0);
+              }}
               onKeyPress={onKeyPress}
               placeholder={editing ? 'Edit message' : 'Message'}
               placeholderTextColor={colors.textTertiary}

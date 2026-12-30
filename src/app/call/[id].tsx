@@ -1,123 +1,127 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { StatusBar } from 'expo-status-bar';
 import { View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import Animated, { useAnimatedStyle, useSharedValue, withRepeat, withTiming } from 'react-native-reanimated';
-import { Mic, MicOff, Phone, PhoneOff, SwitchCamera, Video, VideoOff, Volume2 } from 'lucide-react-native';
+import { Mic, MicOff, Phone, PhoneOff, Video, VideoOff } from 'lucide-react-native';
 import { AppText } from '@/components/AppText';
 import { Avatar } from '@/components/Avatar';
 import { CallControl, CallControls } from '@/components/CallControls';
+import { StreamView } from '@/components/MediaView';
 import { Screen } from '@/components/Screen';
 import { conversationTitle, otherUser, useAppData, useConversation } from '@/hooks/AppData';
+import { useCall } from '@/hooks/useCall';
 import { services } from '@/services';
 import { darkPalette } from '@/theme/tokens';
 import { formatDuration } from '@/utils/time';
 
-type Phase = 'incoming' | 'calling' | 'active';
-
-function Pulse() {
-  const v = useSharedValue(0);
-  useEffect(() => {
-    v.value = withRepeat(withTiming(1, { duration: 1800 }), -1);
-  }, [v]);
-  const a = useAnimatedStyle(() => ({ opacity: 0.35 * (1 - v.value), transform: [{ scale: 1 + v.value * 0.7 }] }));
-  return <Animated.View style={[{ position: 'absolute', width: 168, height: 168, borderRadius: 84, backgroundColor: darkPalette.primary }, a]} />;
-}
-
-/** Call screen layout only: no media or signalling exists yet, so a call never connects. */
 export default function CallScreen() {
   const { id, mode = 'outgoing', video = '0' } = useLocalSearchParams<{ id: string; mode?: string; video?: string }>();
   const router = useRouter();
   const { users, me } = useAppData();
   const conversation = useConversation(id);
   const other = conversation ? otherUser(conversation, users, me?.id) : undefined;
-  const name = conversation ? conversationTitle(conversation, users, me?.id) : 'Unknown';
+  const name = conversation ? conversationTitle(conversation, users, me?.id) : 'Call';
+  const call = useCall();
+  const started = useRef(false);
+  const [now, setNow] = useState(() => Date.now());
 
-  const [isVideo, setIsVideo] = useState(video === '1');
-  const [phase, setPhase] = useState<Phase>(mode === 'incoming' ? 'incoming' : 'calling');
-  const [seconds, setSeconds] = useState(0);
-  const [muted, setMuted] = useState(false);
-  const [speaker, setSpeaker] = useState(false);
-  const [camOff, setCamOff] = useState(false);
+  const leave = useCallback(() => {
+    if (router.canGoBack()) router.back();
+    else router.replace('/(tabs)/chats');
+  }, [router]);
 
-  const end = () => {
-    if (id) services.calls.end(id, mode === 'incoming' ? 'incoming' : 'outgoing');
-    router.canGoBack() ? router.back() : router.replace('/(tabs)/chats');
-  };
+  // Place the call once the conversation is known.
+  useEffect(() => {
+    if (mode !== 'outgoing' || started.current || !id || !other?.id) return;
+    started.current = true;
+    services.calls.dismiss();
+    services.calls.start(id, other.id, video === '1');
+  }, [mode, id, other?.id, video]);
 
   useEffect(() => {
-    if (phase !== 'active') return;
-    const t = setInterval(() => setSeconds((s) => s + 1), 1000);
+    if (call.phase !== 'ended') return;
+    const t = setTimeout(leave, 1800);
+    return () => clearTimeout(t);
+  }, [call.phase, leave]);
+
+  // Leaving the screen ends the call. (A reload on this address has nothing to resume.)
+  useEffect(
+    () => () => {
+      services.calls.hangup();
+      services.calls.dismiss();
+    },
+    [],
+  );
+
+  useEffect(() => {
+    if (call.phase !== 'active') return;
+    const t = setInterval(() => setNow(Date.now()), 500);
     return () => clearInterval(t);
-  }, [phase]);
+  }, [call.phase]);
 
-  const status =
-    phase === 'incoming' ? (isVideo ? 'Incoming video call' : 'Incoming voice call') : phase === 'calling' ? 'Calls aren’t available yet' : formatDuration(seconds);
+  const status = {
+    idle: mode === 'outgoing' ? 'Starting…' : 'Call ended',
+    calling: 'Calling…',
+    incoming: call.video ? 'Incoming video call' : 'Incoming voice call',
+    connecting: 'Connecting…',
+    active: formatDuration(Math.max(0, Math.floor((now - (call.startedAt ?? now)) / 1000))),
+    ended: call.message ?? 'Call ended',
+  }[call.phase];
 
-  const iconProps = { size: 28, color: darkPalette.background } as const;
+  const dark = { size: 28, color: darkPalette.background } as const;
   const white = { size: 28, color: '#FFFFFF' } as const;
+  const end: CallControl = {
+    key: 'end',
+    label: call.phase === 'incoming' ? 'Decline' : 'End',
+    tone: 'danger',
+    icon: <PhoneOff {...white} />,
+    onPress: () => {
+      services.calls.hangup();
+      leave();
+    },
+  };
+  const controls: CallControl[] =
+    call.phase === 'incoming'
+      ? [end, { key: 'accept', label: 'Accept', tone: 'success', icon: call.video ? <Video {...white} /> : <Phone {...white} />, onPress: () => services.calls.accept() }]
+      : [
+          { key: 'mute', label: call.muted ? 'Unmute' : 'Mute', active: call.muted, icon: call.muted ? <MicOff {...dark} /> : <Mic {...white} />, onPress: () => services.calls.toggleMute() },
+          ...(call.video
+            ? [{ key: 'cam', label: call.cameraOff ? 'Camera on' : 'Camera off', active: call.cameraOff, icon: call.cameraOff ? <VideoOff {...dark} /> : <Video {...white} />, onPress: () => services.calls.toggleCamera() }]
+            : []),
+          end,
+        ];
 
-  const activeControls: CallControl[] = [
-    { key: 'mute', label: muted ? 'Unmute' : 'Mute', active: muted, icon: muted ? <MicOff {...iconProps} /> : <Mic {...white} />, onPress: () => setMuted((m) => !m) },
-    isVideo
-      ? { key: 'cam', label: camOff ? 'Camera on' : 'Camera off', active: camOff, icon: camOff ? <VideoOff {...iconProps} /> : <Video {...white} />, onPress: () => setCamOff((c) => !c) }
-      : { key: 'video', label: 'Video', icon: <Video {...white} />, onPress: () => setIsVideo(true) },
-    isVideo
-      ? { key: 'flip', label: 'Flip', icon: <SwitchCamera {...white} />, onPress: () => {} }
-      : { key: 'speaker', label: 'Speaker', active: speaker, icon: <Volume2 {...(speaker ? iconProps : white)} />, onPress: () => setSpeaker((s) => !s) },
-    { key: 'end', label: 'End', tone: 'danger', icon: <PhoneOff {...white} />, onPress: end },
-  ];
-  // Flip has no effect without a camera; hide it rather than leave a dead button.
-  const controls = activeControls.filter((c) => c.key !== 'flip');
-
-  const incomingControls: CallControl[] = [
-    { key: 'decline', label: 'Decline', tone: 'danger', icon: <PhoneOff {...white} />, onPress: end },
-    { key: 'accept', label: 'Accept', tone: 'success', icon: isVideo ? <Video {...white} /> : <Phone {...white} />, onPress: () => setPhase('active') },
-  ];
-
-  const videoActive = isVideo && phase === 'active';
+  const showRemoteVideo = call.video && call.phase === 'active' && !!call.remote;
 
   return (
-    <Screen style={{ backgroundColor: videoActive ? '#101010' : darkPalette.background }}>
+    <Screen style={{ backgroundColor: darkPalette.background }}>
       <StatusBar style="light" />
-      <View style={{ flex: 1, alignItems: 'center', paddingTop: 48 }}>
-        <View style={{ backgroundColor: 'rgba(255,255,255,0.12)', paddingHorizontal: 12, paddingVertical: 5, borderRadius: 12 }}>
-          <AppText variant="micro" style={{ color: 'rgba(255,255,255,0.8)' }}>
-            Not connected
-          </AppText>
+      {call.remote ? (
+        // Also carries the sound on voice calls, so it stays mounted (just invisible).
+        <View style={showRemoteVideo ? { position: 'absolute', top: 0, bottom: 0, left: 0, right: 0 } : { position: 'absolute', width: 1, height: 1, opacity: 0 }}>
+          <StreamView stream={call.remote} />
         </View>
-
-        {videoActive && !camOff ? (
-          <View accessibilityLabel="Your camera preview" style={{ position: 'absolute', right: 16, top: 24, width: 96, height: 136, borderRadius: 16, backgroundColor: darkPalette.surfaceAlt, borderWidth: 1, borderColor: darkPalette.border, alignItems: 'center', justifyContent: 'center' }}>
-            <AppText variant="caption" style={{ color: 'rgba(255,255,255,0.7)' }}>
-              You
-            </AppText>
+      ) : null}
+      <View style={{ flex: 1, alignItems: 'center', paddingTop: 48 }}>
+        {call.video && call.local && !call.cameraOff ? (
+          <View accessibilityLabel="Your camera" style={{ position: 'absolute', right: 16, top: 24, width: 110, height: 150, borderRadius: 18, overflow: 'hidden', backgroundColor: darkPalette.surfaceAlt, zIndex: 1 }}>
+            <StreamView stream={call.local} muted mirror />
           </View>
         ) : null}
 
-        <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', gap: 20 }}>
-          <View style={{ alignItems: 'center', justifyContent: 'center', width: 200, height: 200 }}>
-            {phase !== 'active' ? <Pulse /> : null}
-            <Avatar name={name} uri={other?.avatarUri} color={other?.avatarColor} size={videoActive ? 132 : 148} />
-          </View>
-          <View style={{ alignItems: 'center', gap: 6 }}>
+        <View style={{ flex: 1, alignItems: 'center', justifyContent: showRemoteVideo ? 'flex-end' : 'center', gap: 20, paddingBottom: 20 }}>
+          {showRemoteVideo ? null : <Avatar name={name} uri={other?.avatarUri} color={other?.avatarColor} size={148} />}
+          <View style={{ alignItems: 'center', gap: 6, paddingHorizontal: 32 }}>
             <AppText variant="title" style={{ color: '#FFFFFF' }}>
               {name}
             </AppText>
-            <AppText variant="headline" style={{ color: phase === 'active' ? '#35C99A' : 'rgba(255,255,255,0.7)', fontVariant: ['tabular-nums'] }}>
+            <AppText variant="headline" align="center" style={{ color: call.phase === 'active' ? '#35C99A' : 'rgba(255,255,255,0.75)', fontVariant: ['tabular-nums'] }}>
               {status}
             </AppText>
-            {phase === 'active' && muted ? (
-              <AppText variant="caption" style={{ color: 'rgba(255,255,255,0.6)' }}>
-                You’re muted
-              </AppText>
-            ) : null}
           </View>
         </View>
 
-        <View style={{ paddingBottom: 40 }}>
-          <CallControls controls={phase === 'incoming' ? incomingControls : controls} />
-        </View>
+        <View style={{ paddingBottom: 40 }}>{call.phase === 'ended' ? null : <CallControls controls={controls} />}</View>
       </View>
     </Screen>
   );

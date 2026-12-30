@@ -1,5 +1,6 @@
 import { AppState } from 'react-native';
 import { db } from '@/lib/supabase';
+import { connectSignals } from './signals';
 import { Area, forgetSignedUrls, invalidate, userId } from './core';
 
 const TABLES: Record<string, Area[]> = {
@@ -43,6 +44,7 @@ async function connect() {
   if (channel) await db().removeChannel(channel);
   channel = undefined;
   if (beat) clearInterval(beat);
+  await connectSignals();
   if (!(await userId())) return;
   let ch = db().channel('velora');
   for (const [table, areas] of Object.entries(TABLES)) {

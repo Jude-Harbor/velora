@@ -54,6 +54,8 @@ export interface ChatService {
   /** Removes the message from the conversation. */
   deleteMessage(conversationId: ID, messageId: ID): Promise<void>;
   toggleReaction(conversationId: ID, messageId: ID, emoji: string): Promise<void>;
+  /** Tells the other members whether I'm typing. */
+  setTyping(conversationId: ID, typing: boolean): void;
   markPlayed(conversationId: ID, messageId: ID): Promise<void>;
   markRead(conversationId: ID): Promise<void>;
   markUnread(conversationId: ID): Promise<void>;
@@ -87,8 +89,30 @@ export interface SettingsService {
   subscribe(l: Listener): Unsubscribe;
 }
 
+export interface CallState {
+  phase: 'idle' | 'calling' | 'incoming' | 'connecting' | 'active' | 'ended';
+  conversationId?: ID;
+  peerId?: ID;
+  video: boolean;
+  muted: boolean;
+  cameraOff: boolean;
+  local?: MediaStream;
+  remote?: MediaStream;
+  startedAt?: number;
+  /** Why the call ended. */
+  message?: string;
+}
+
+/** One-to-one calls. */
 export interface CallService {
-  start(conversationId: ID, video: boolean): Promise<void>;
-  accept(conversationId: ID): Promise<void>;
-  end(conversationId: ID, mode: CallMode): Promise<void>;
+  getState(): CallState;
+  subscribe(listener: Listener): Unsubscribe;
+  start(conversationId: ID, peerId: ID, video: boolean): Promise<unknown>;
+  accept(): Promise<unknown>;
+  /** Ends, declines or cancels. */
+  hangup(): void;
+  /** Clears a finished call. */
+  dismiss(): void;
+  toggleMute(): void;
+  toggleCamera(): void;
 }

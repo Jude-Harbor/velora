@@ -14,6 +14,8 @@ interface Props {
   message: Message;
   mine: boolean;
   meId: ID;
+  /** Name used in the "deleted a message" notice. */
+  deletedBy?: string;
   /** Shown above incoming messages in groups. */
   senderName?: string;
   senderColor?: string;
@@ -64,7 +66,7 @@ function isEmojiOnly(text: string) {
 }
 
 function MessageBubbleBase(props: Props) {
-  const { message: m, mine, meId, senderName, senderColor, replyTo, replyAuthor, showTail, isFirstInGroup, animateIn, removing, highlighted, showReceipts = true, onLongPress, onReply, onQuotePress, onImagePress } = props;
+  const { message: m, deletedBy, mine, meId, senderName, senderColor, replyTo, replyAuthor, showTail, isFirstInGroup, animateIn, removing, highlighted, showReceipts = true, onLongPress, onReply, onQuotePress, onImagePress } = props;
   const { colors } = useTheme();
   const reduceMotion = useReducedMotion();
   const enter = useSharedValue(animateIn ? 0 : 1);
@@ -113,6 +115,16 @@ function MessageBubbleBase(props: Props) {
   const showQuote = (replyTo || replyMissing) && !m.deleted;
   const hasReactions = m.reactions.length > 0 && !m.deleted;
   const side = mine ? 'flex-end' : 'flex-start';
+  if (m.deleted) {
+    const who = mine ? 'You' : (deletedBy ?? 'They');
+    const what = m.kind === 'image' ? 'a photo' : m.kind === 'voice' ? 'a voice message' : 'a message';
+    return (
+      <AppText variant="caption" tone="tertiary" align="center" style={{ marginTop: 10, marginBottom: 2, paddingHorizontal: 24 }}>
+        {who} deleted {what}
+      </AppText>
+    );
+  }
+
   const quoteAuthor = replyTo ? (replyTo.senderId === meId ? 'yourself' : replyAuthor?.displayName.split(' ')[0] ?? 'contact') : undefined;
 
   return (

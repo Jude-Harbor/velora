@@ -3,6 +3,7 @@ import type { Conversation, ConversationSummary, ID, Message, MessageKind, React
 import type { ChatService } from '../interfaces';
 import { emitters, invalidate, ms, requireUser, signedUrls, unwrap, upload, userId, uuid, versions } from './core';
 import { startLive } from './live';
+import { publishTyping, typingIn } from './typing';
 
 interface MessageRow {
   id: string;
@@ -17,6 +18,7 @@ interface MessageRow {
   reply_to: string | null;
   created_at: string;
   edited_at: string | null;
+  deleted_at?: string | null;
   message_reactions?: { user_id: string; emoji: string }[];
   message_plays?: { user_id: string }[];
 }
@@ -82,11 +84,12 @@ function toMessage(r: MessageRow, me: string, readUpTo: number, url?: string): M
     replyToId: r.reply_to ?? undefined,
     createdAt,
     editedAt: ms(r.edited_at) || undefined,
+    deleted: !!r.deleted_at || undefined,
     played: r.message_plays?.some((p) => p.user_id === me) || undefined,
     // "read" only once every other member's receipt has passed this message.
     status: r.sender_id !== me ? 'delivered' : readUpTo >= createdAt ? 'read' : 'sent',
     reactions,
-    ...local.get(r.id),
+    ...(r.deleted_at ? undefined : local.get(r.id)),
   };
 }
 
@@ -151,7 +154,7 @@ function toConversation(row: InboxRow): ConversationSummary {
     muted: !!row.prefs?.muted,
     unread: row.unread,
     markedUnread: !!row.prefs?.marked_unread,
-    typingUserIds: [],
+    typingUserIds: typingIn(c.id),
     createdAt: ms(c.created_at),
     updatedAt: row.last ? ms(row.last.created_at) : ms(c.created_at),
   };
@@ -240,16 +243,30 @@ export const supabaseChat: ChatService = {
   },
 
   async deleteMessage(_c, messageId) {
-    const local = outbox.get(messageId);
+    const waiting = outbox.get(messageId);
     outbox.delete(messageId);
     // Only never-delivered messages can be dropped locally; a sent one must also be deleted on the server.
-    if (local && local.status !== 'sent') {
+    if (waiting && waiting.status !== 'sent') {
       emitters.chat.emit();
       return;
     }
-    const row = unwrap(await db().from('messages').select('media_path').eq('id', messageId).maybeSingle());
-    await mutate(() => db().from('messages').delete().eq('id', messageId));
-    if (row?.media_path) await db().storage.from('chat-media').remove([row.media_path]);
+    let path: string | null = null;
+    await mutate(async () => {
+      const res = await db().rpc('delete_message', { msg: messageId });
+      path = res.data;
+      return res;
+    });
+    local.delete(messageId);
+    if (path) await db().storage.from('chat-media').remove([path]);
+  },
+
+  setTyping(conversationId, typing) {
+    inbox()
+      .then((rows) => {
+        const members = rows.find((r) => r.conversation.id === conversationId)?.members ?? [];
+        return publishTyping(conversationId, members.map((m) => m.user_id), typing);
+      })
+      .catch(() => {});
   },
 
   async toggleReaction(conversationId, messageId, emoji) {

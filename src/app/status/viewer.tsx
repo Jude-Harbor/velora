@@ -3,10 +3,11 @@ import { Image, Pressable, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import Animated, { cancelAnimation, Easing, SharedValue, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Eye, Play, Trash2, X } from 'lucide-react-native';
+import { Eye, Trash2, X } from 'lucide-react-native';
 import { AppText } from '@/components/AppText';
 import { Avatar } from '@/components/Avatar';
 import { BottomSheet } from '@/components/BottomSheet';
+import { VideoView } from '@/components/MediaView';
 import { useAppData } from '@/hooks/AppData';
 import { services } from '@/services';
 import { darkPalette } from '@/theme/tokens';
@@ -34,6 +35,7 @@ export default function StatusViewer() {
   const [index, setIndex] = useState<number | null>(null);
   const [viewersOpen, setViewersOpen] = useState(false);
   const progress = useSharedValue(0);
+  const [videoMs, setVideoMs] = useState<{ id: string; ms: number } | null>(null);
   const startIndex = useRef<number | null>(null);
 
   // Start at the first unseen item.
@@ -69,15 +71,19 @@ export default function StatusViewer() {
       cancelAnimation(progress);
       return;
     }
+    // A video runs for its own length and advances when it ends.
+    const isVideo = current?.kind === 'video';
+    if (isVideo && videoMs?.id !== currentId) return;
+    const duration = isVideo ? videoMs!.ms : DURATION;
     progress.value = 0;
-    progress.value = withTiming(1, { duration: DURATION, easing: Easing.linear });
-    const t = setTimeout(next, DURATION);
+    progress.value = withTiming(1, { duration, easing: Easing.linear });
+    const t = isVideo ? undefined : setTimeout(next, duration);
     return () => {
       clearTimeout(t);
       cancelAnimation(progress);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [currentId, viewersOpen]);
+  }, [currentId, viewersOpen, videoMs]);
 
   // Everything expired or removed while viewing.
   useEffect(() => {
@@ -92,12 +98,15 @@ export default function StatusViewer() {
   return (
     <View style={{ flex: 1, backgroundColor: current.background ?? darkPalette.background }}>
       {current.kind === 'photo' && current.mediaUri ? <Image source={{ uri: current.mediaUri }} resizeMode="cover" style={{ position: 'absolute', top: 0, bottom: 0, left: 0, right: 0 }} /> : null}
-      {current.kind === 'video' ? (
-        <View style={{ ...{ position: 'absolute', top: 0, bottom: 0, left: 0, right: 0 }, alignItems: 'center', justifyContent: 'center', gap: 12, backgroundColor: darkPalette.background }}>
-          <Play size={56} color="#FFFFFF" />
-          <AppText variant="callout" style={{ color: 'rgba(255,255,255,0.7)' }}>
-            Video playback isn’t available yet
-          </AppText>
+      {current.kind === 'video' && current.mediaUri ? (
+        <View style={{ position: 'absolute', top: 0, bottom: 0, left: 0, right: 0, backgroundColor: '#000000' }}>
+          <VideoView
+            key={current.id}
+            uri={current.mediaUri}
+            paused={viewersOpen}
+            onDuration={(ms) => setVideoMs({ id: current.id, ms })}
+            onEnded={next}
+          />
         </View>
       ) : null}
       {current.kind === 'text' ? (
